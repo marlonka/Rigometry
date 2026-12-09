@@ -14,7 +14,7 @@ Keep current release notes in [CHANGELOG.md](../CHANGELOG.md). Describe observab
 
 1. Update the version and release notes. Keep dependency and runtime notices current.
 2. Run the [development checks](development.md#checks) and inspect affected interfaces with real hardware.
-3. Confirm the README's CPU, Windows and sensor requirements match the build. Do not claim untested hardware as verified.
+3. Confirm the README's CPU, Windows, macOS and sensor requirements match the build. Do not claim untested hardware as verified.
 4. Commit and push to `main`. Tag that exact commit and push only the new tag.
 
 ```powershell
@@ -34,7 +34,7 @@ The build job has read-only repository access. A separate job receives release-w
 
 ## Publish
 
-Open the draft in [Releases](https://github.com/marlonka/Rigometry/releases). Confirm its commit, asset names, checksum, compatibility notes and distribution permissions. The assets must keep [what installed copies expect](#what-installed-copies-expect). Enable private vulnerability reporting before making the repository public.
+Open the draft in [Releases](https://github.com/marlonka/Rigometry/releases). Confirm its commit, asset names, checksum, compatibility notes and distribution permissions. The assets must keep [what installed copies expect](#what-installed-copies-expect).
 
 Publish the draft when it is ready for users; mark preview builds as pre-releases. Creating or publishing a release does not change repository visibility. The workflow does not automatically make a draft public.
 

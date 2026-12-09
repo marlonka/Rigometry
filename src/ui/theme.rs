@@ -52,7 +52,7 @@ pub struct Palette {
     pub memory: Color32,
     pub gpu: Color32,
     pub temperature: Color32,
-    /// Size map tiles: folders, then file kinds in [`crate::search::Kind`] order.
+    /// Size map tiles: folders, then file kinds in [`crate::search::Content`] order.
     pub tiles: [Color32; 7],
     pub tile_text: Color32,
 }

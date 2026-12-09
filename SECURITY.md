@@ -4,9 +4,9 @@ Only the latest published version is maintained. Use the newest package from [Re
 
 ## Report a vulnerability
 
-Use GitHub's **Security → Report a vulnerability** when available. If that option is unavailable, contact the repository owner through an established private channel. Do not post exploit details or private hardware/file exports in a public issue. Private vulnerability reporting must be enabled before this repository is made public.
+Use GitHub's **Security → Report a vulnerability** when available. If that option is unavailable, contact the repository owner through an established private channel. Do not post exploit details or private hardware/file exports in a public issue.
 
-Include the version, Windows version, impact and reproduction using disposable files. Remove credentials, personal file contents, private paths and device identifiers. This is a hobby project; response times are not guaranteed.
+Include the version, Windows or macOS version, impact and reproduction using disposable files. Remove credentials, personal file contents, private paths and device identifiers. This is a hobby project; response times are not guaranteed.
 
 ## Security boundaries
 

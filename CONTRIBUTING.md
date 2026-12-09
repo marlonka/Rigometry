@@ -1,6 +1,6 @@
 # Contributing
 
-Rigometry targets Windows 11 x64. Start with the [development guide](docs/development.md) and [architecture](docs/architecture.md).
+Rigometry targets Windows 11 x64 and macOS 11 or later. Start with the [development guide](docs/development.md) and [architecture](docs/architecture.md).
 
 ## Before changing code
 
@@ -12,7 +12,7 @@ Rigometry targets Windows 11 x64. Start with the [development guide](docs/develo
 
 Keep one change per pull request. Describe the observable problem, resulting behavior and checks performed. Include screenshots for visible changes, including a compact window and both themes where affected.
 
-Run formatting, Clippy and the full Windows test suite. For scanning, exports or CLI changes, also run the release verification script. The commands are in the [development guide](docs/development.md#checks). Use Conventional Commits, for example `fix(storage): preserve partial totals after cancellation`.
+Run formatting, Clippy and the full test suite on Windows or macOS; CI runs them on both. For scanning, exports or CLI changes on Windows, also run the release verification script. The commands are in the [development guide](docs/development.md#checks). Use Conventional Commits, for example `fix(storage): preserve partial totals after cancellation`.
 
 ## Engineering constraints
 
