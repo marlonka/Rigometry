@@ -1,6 +1,6 @@
 # Dependency license inventory
 
-Generated 2026-10-04 and updated 2026-11-25 from the pinned Cargo.lock using:
+Generated 2026-10-04 and updated 2026-12-09 from the pinned Cargo.lock using:
 
 ```powershell
 cargo metadata --locked --offline --format-version 1 --filter-platform x86_64-pc-windows-msvc
@@ -138,7 +138,7 @@ The Rust standard library is outside Cargo.lock; its [original notices](toolchai
 | [phf_generator](https://crates.io/crates/phf_generator/0.11.3) | 0.11.3 | Transitive | MIT | LICENSE |
 | [phf_macros](https://crates.io/crates/phf_macros/0.11.3) | 0.11.3 | Transitive | MIT | LICENSE |
 | [phf_shared](https://crates.io/crates/phf_shared/0.11.3) | 0.11.3 | Transitive | MIT | LICENSE |
-| [pin-project-lite](https://crates.io/crates/pin-project-lite/0.2.17) | 0.2.17 | Transitive | Apache-2.0 OR MIT | LICENSE-APACHE, LICENSE-MIT |
+| [pin-project-lite](https://crates.io/crates/pin-project-lite/0.2.19) | 0.2.19 | Transitive | Apache-2.0 OR MIT | LICENSE-APACHE, LICENSE-MIT |
 | [png](https://crates.io/crates/png/0.18.1) | 0.18.1 | Transitive | MIT OR Apache-2.0 | LICENSE-APACHE, LICENSE-MIT |
 | [polycool](https://crates.io/crates/polycool/0.4.0) | 0.4.0 | Transitive | MIT OR Apache-2.0 | LICENSE-APACHE, LICENSE-MIT |
 | [potential_utf](https://crates.io/crates/potential_utf/0.1.6) | 0.1.6 | Transitive | Unicode-3.0 | LICENSE |
@@ -160,7 +160,7 @@ The Rust standard library is outside Cargo.lock; its [original notices](toolchai
 | [serde](https://crates.io/crates/serde/1.0.228) | 1.0.228 | Direct | MIT OR Apache-2.0 | LICENSE-APACHE, LICENSE-MIT |
 | [serde_core](https://crates.io/crates/serde_core/1.0.228) | 1.0.228 | Transitive | MIT OR Apache-2.0 | LICENSE-APACHE, LICENSE-MIT |
 | [serde_derive](https://crates.io/crates/serde_derive/1.0.228) | 1.0.228 | Transitive | MIT OR Apache-2.0 | LICENSE-APACHE, LICENSE-MIT |
-| [serde_json](https://crates.io/crates/serde_json/1.0.150) | 1.0.150 | Direct | MIT OR Apache-2.0 | LICENSE-APACHE, LICENSE-MIT |
+| [serde_json](https://crates.io/crates/serde_json/1.0.157) | 1.0.157 | Direct | MIT OR Apache-2.0 | LICENSE-APACHE, LICENSE-MIT |
 | [serde_spanned](https://crates.io/crates/serde_spanned/1.1.1) | 1.1.1 | Transitive | MIT OR Apache-2.0 | LICENSE-APACHE, LICENSE-MIT |
 | [sha2](https://crates.io/crates/sha2/0.11.1) | 0.11.1 | Direct | MIT OR Apache-2.0 | LICENSE-APACHE, LICENSE-MIT |
 | [shlex](https://crates.io/crates/shlex/2.0.1) | 2.0.1 | Transitive | MIT OR Apache-2.0 | LICENSE-APACHE, LICENSE-MIT |
