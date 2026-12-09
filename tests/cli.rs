@@ -59,6 +59,51 @@ fn help_and_version_are_available_without_a_graphics_session() {
 }
 
 #[test]
+fn short_options_and_equals_values_work_like_the_long_spelling() {
+    let version = run(&["-V".as_ref()]);
+    assert!(version.status.success());
+    assert_eq!(
+        String::from_utf8(version.stdout).unwrap().trim(),
+        concat!("Rigometry ", env!("CARGO_PKG_VERSION"))
+    );
+    let help = run(&["-h".as_ref(), "--language=de".as_ref()]);
+    assert!(help.status.success());
+    let help = String::from_utf8(help.stdout).unwrap();
+    for text in ["-h, --help", "-V, --version", "App öffnen", "--scale=1.25"] {
+        assert!(help.contains(text), "missing {text}");
+    }
+    // An error names the option the way the help spells it.
+    let error = run(&["--language=es".as_ref(), "--scan=".as_ref()]);
+    assert!(!error.status.success());
+    assert!(
+        String::from_utf8(error.stderr)
+            .unwrap()
+            .contains("--scan requiere un valor")
+    );
+
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().join("a=b 資料");
+    fs::create_dir(&root).unwrap();
+    fs::write(root.join("kept.bin"), [7u8; 2048]).unwrap();
+    let output = directory.path().join("scan.json");
+    let joined = |option: &str, value: &std::path::Path| {
+        let mut argument = std::ffi::OsString::from(option);
+        argument.push("=");
+        argument.push(value);
+        argument
+    };
+    let result = run(&[
+        "--headless".as_ref(),
+        joined("--scan", &root).as_os_str(),
+        joined("--export", &output).as_os_str(),
+    ]);
+    assert!(result.status.success(), "{:?}", result.stderr);
+    let report: serde_json::Value = serde_json::from_slice(&fs::read(output).unwrap()).unwrap();
+    assert_eq!(report["status"], "complete");
+    assert_eq!(report["nodes"][0]["logical"], 2048);
+}
+
+#[test]
 fn invalid_command_does_not_create_an_earlier_requested_report() {
     let directory = tempfile::tempdir().unwrap();
     let report = directory.path().join("must-not-exist.json");

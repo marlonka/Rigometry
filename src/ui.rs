@@ -117,7 +117,7 @@ impl App {
             settings.scale_revision = 1;
         }
         settings.scale = finite_scale(settings.scale);
-        let args: Vec<String> = std::env::args().collect();
+        let args = crate::normalize_arguments(std::env::args().collect());
         if let Some(value) = crate::argument(&args, "--theme") {
             settings.theme = value;
         }

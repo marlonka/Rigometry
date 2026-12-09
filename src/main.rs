@@ -18,9 +18,70 @@ use std::{
     time::Duration,
 };
 
+/// The options that are followed by a value.
+const VALUE_OPTIONS: [&str; 10] = [
+    "--scan",
+    "--export",
+    "--duplicates",
+    "--min-size",
+    "--report",
+    "--capture",
+    "--window-size",
+    "--theme",
+    "--scale",
+    "--language",
+];
+
 fn argument(args: &[String], key: &str) -> Option<String> {
     args.windows(2).find(|a| a[0] == key).map(|a| a[1].clone())
 }
+
+/// The command line in the one spelling the rest of the program reads: `-h`
+/// and `-V` become `--help` and `--version`, `--name=VALUE` becomes `--name`
+/// and `VALUE`, and a theme gets its capital letter however it was typed.
+/// The argument after an option that takes a value is that value and is
+/// copied as it is, so a folder named `-h` stays a folder.
+fn normalize_arguments(args: Vec<String>) -> Vec<String> {
+    let mut normal = Vec::with_capacity(args.len() + 1);
+    let mut args = args.into_iter();
+    // The program's own path.
+    normal.extend(args.next());
+    while let Some(arg) = args.next() {
+        let joined = arg
+            .split_once('=')
+            .filter(|(flag, _)| VALUE_OPTIONS.contains(flag))
+            .map(|(flag, value)| (flag.to_owned(), value.to_owned()));
+        let (flag, value) = match joined {
+            Some((flag, value)) => (flag, Some(value)),
+            None => {
+                let flag = match arg.as_str() {
+                    "-h" => "--help".to_owned(),
+                    "-V" => "--version".to_owned(),
+                    _ => arg,
+                };
+                let value = if VALUE_OPTIONS.contains(&flag.as_str()) {
+                    args.next()
+                } else {
+                    None
+                };
+                (flag, value)
+            }
+        };
+        let theme = flag == "--theme";
+        normal.push(flag);
+        if let Some(value) = value {
+            normal.push(match value.to_ascii_lowercase().as_str() {
+                "dark" if theme => "Dark".to_owned(),
+                "light" if theme => "Light".to_owned(),
+                "system" if theme => "System".to_owned(),
+                _ => value,
+            });
+        }
+    }
+    normal
+}
+
+/// Checks a command line that [`normalize_arguments`] has already rewritten.
 fn validate_arguments(args: &[String]) -> Result<(), String> {
     let mut seen = std::collections::HashSet::new();
     let mut index = 1;
@@ -31,13 +92,12 @@ fn validate_arguments(args: &[String]) -> Result<(), String> {
         match flag.as_str() {
             "--headless" => index += 1,
             "--help" | "--version" => index += 1,
-            "--scan" | "--export" | "--duplicates" | "--min-size" | "--report" | "--capture"
-            | "--window-size" | "--theme" | "--scale" | "--language" => {
+            flag if VALUE_OPTIONS.contains(&flag) => {
                 let value = args
                     .get(index + 1)
                     .filter(|value| !value.is_empty() && !value.starts_with("--"))
                     .ok_or_else(|| format!("{flag} requires a value"))?;
-                match flag.as_str() {
+                match flag {
                     "--language" if i18n::Language::parse(value).is_none() => {
                         return Err("--language requires system, en, de, fr or es".into());
                     }
@@ -161,20 +221,25 @@ fn attach_parent_console() {
 }
 
 fn main() {
+    // `run` refuses arguments that are not Unicode; here they only decide
+    // where messages go and in which language.
+    let args = normalize_arguments(
+        std::env::args_os()
+            .filter_map(|arg| arg.into_string().ok())
+            .collect(),
+    );
     // Only text-mode commands attach: a window attached to the terminal it was
     // started from would close with it, without saving its settings.
     #[cfg(all(windows, not(debug_assertions)))]
-    if std::env::args_os().any(|arg| {
-        ["--help", "--version", "--headless"].contains(&arg.to_str().unwrap_or_default())
-    }) {
+    if args
+        .iter()
+        .any(|arg| ["--help", "--version", "--headless"].contains(&arg.as_str()))
+    {
         attach_parent_console();
     }
     if let Err(error) = run() {
         #[cfg(all(windows, not(debug_assertions)))]
         attach_parent_console();
-        let args: Vec<_> = std::env::args_os()
-            .filter_map(|arg| arg.into_string().ok())
-            .collect();
         let language = argument(&args, "--language")
             .and_then(|code| i18n::Language::parse(&code))
             .unwrap_or_default();
@@ -184,13 +249,15 @@ fn main() {
 }
 
 fn run() -> Result<(), Box<dyn std::error::Error>> {
-    let args = std::env::args_os()
-        .map(|value| {
-            value
-                .into_string()
-                .map_err(|_| "Command-line arguments must be valid Unicode")
-        })
-        .collect::<Result<Vec<_>, _>>()?;
+    let args = normalize_arguments(
+        std::env::args_os()
+            .map(|value| {
+                value
+                    .into_string()
+                    .map_err(|_| "Command-line arguments must be valid Unicode")
+            })
+            .collect::<Result<Vec<_>, _>>()?,
+    );
     // Validate the entire command before starting providers or writing any output.
     validate_arguments(&args)?;
     if args.iter().any(|flag| flag == "--version") {
@@ -231,14 +298,17 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             ("--theme Dark|Light|System", "Select the display theme"),
             ("--scale NUMBER", "Set interface scale (0.85-1.5)"),
             ("--window-size WIDTHxHEIGHT", "Set window dimensions"),
-            ("--version", "Print the application version"),
+            ("-V, --version", "Print the application version"),
+            ("-h, --help", "Print this help"),
         ] {
             println!("  {flags:<41} {}", language.text(description));
         }
-        println!(
-            "{}",
-            language.text("Output files must not already exist; parent directories must exist.")
-        );
+        for note in [
+            "Output files must not already exist; parent directories must exist.",
+            "Values may also follow an equals sign, as in --scale=1.25.",
+        ] {
+            println!("{}", language.text(note));
+        }
         return Ok(());
     }
     if args.iter().any(|s| s == "--headless") {
@@ -385,6 +455,45 @@ fn is_csv(path: &std::path::Path) -> bool {
 mod cli_tests {
     use super::*;
 
+    /// The command line as `run` sees it for these arguments.
+    fn command(flags: &[&str]) -> Vec<String> {
+        normalize_arguments(
+            std::iter::once("rigometry")
+                .chain(flags.iter().copied())
+                .map(str::to_owned)
+                .collect(),
+        )
+    }
+
+    #[test]
+    fn every_spelling_becomes_the_same_command_line() {
+        assert_eq!(command(&["-h"])[1..], ["--help"]);
+        assert_eq!(command(&["-V"])[1..], ["--version"]);
+        assert_eq!(
+            command(&["--scan=a=b", "--theme=sYsTeM", "--scale=1.25"])[1..],
+            ["--scan", "a=b", "--theme", "System", "--scale", "1.25"]
+        );
+        assert_eq!(command(&["--theme", "dark"])[1..], ["--theme", "Dark"]);
+        assert_eq!(command(&["--theme", "LIGHT"])[1..], ["--theme", "Light"]);
+        assert_eq!(command(&["--scan="])[1..], ["--scan", ""]);
+        // A value is never read as an option, and only a theme is respelled.
+        for values in [
+            vec!["--scan", "-h", "--export", "--theme=dark"],
+            vec!["--scan", "-V", "--capture", "--scale=2"],
+            vec!["--scan", "dark", "--language", "System"],
+            vec!["--help=1", "--bogus=2", "-x", "-v", "-hV", "scan=1"],
+            vec!["--scan"],
+        ] {
+            assert_eq!(command(&values)[1..], values[..], "{values:?}");
+        }
+        // The program's own path is not an option, whatever it is called.
+        assert_eq!(
+            normalize_arguments(vec!["-h".into(), "-h".into()]),
+            ["-h", "--help"]
+        );
+        assert!(normalize_arguments(vec![]).is_empty());
+    }
+
     #[test]
     fn malformed_commands_fail_before_execution() {
         for flags in [
@@ -431,12 +540,32 @@ mod cli_tests {
                 "a.json",
             ],
             vec!["--theme", "typo"],
+            vec!["--theme=typo"],
             vec!["--version", "--scan", "folder"],
+            vec!["-V", "--scan=folder"],
+            vec!["-h", "--help"],
+            vec!["-h", "-V"],
+            vec!["--scale=1", "--scale", "1.25"],
+            vec!["--scan="],
+            vec!["--scan=--export", "out.json"],
+            vec!["--capture=shots", "--scan", "--scale=2"],
+            vec!["--help=1"],
+            vec!["--headless=1", "--report", "out.json"],
+            vec!["--bogus=1"],
+            vec!["-x"],
+            vec!["-v"],
+            vec!["-hV"],
+            vec!["--scale=4"],
+            vec!["--language=DE"],
+            vec![
+                "--headless",
+                "--report=same.json",
+                "--scan=f",
+                "--export",
+                "same.json",
+            ],
         ] {
-            let args: Vec<_> = std::iter::once("rigometry")
-                .chain(flags)
-                .map(str::to_owned)
-                .collect();
+            let args = command(&flags);
             assert!(validate_arguments(&args).is_err(), "Accepted {args:?}");
         }
         for flags in [
@@ -478,11 +607,21 @@ mod cli_tests {
                 "--window-size",
                 "1080x720",
             ],
+            vec!["-V"],
+            vec!["-h"],
+            vec!["-h", "--language=fr"],
+            vec!["--headless", "--scan=C:/a=b", "--export=scan.json"],
+            vec![
+                "--headless",
+                "--scan=folder",
+                "--duplicates=copies.csv",
+                "--min-size=4k",
+            ],
+            vec!["--theme", "dark"],
+            vec!["--theme=LIGHT", "--scale=1.25", "--window-size=1080x720"],
+            vec!["--scan", "-h"],
         ] {
-            let args: Vec<_> = std::iter::once("rigometry")
-                .chain(flags)
-                .map(str::to_owned)
-                .collect();
+            let args = command(&flags);
             assert!(validate_arguments(&args).is_ok(), "Rejected {args:?}");
         }
     }

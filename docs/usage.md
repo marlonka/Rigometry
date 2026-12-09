@@ -119,7 +119,7 @@ Choose the GPU adapter before comparing readings. Device-wide usage/capacity and
 
 ## Command line
 
-Use `--help` for options and `--version` for the build version. Output parent directories must exist; output files must have new names, and every output is checked before any work starts. Existing files and aliases are not intentionally replaced. `.csv` selects CSV regardless of case; other export extensions select JSON.
+Use `--help` or `-h` for options and `--version` or `-V` for the build version. A value follows its option after a space or an equals sign: `--scale 1.25` and `--scale=1.25` mean the same. `--theme` takes its value in any letter case. Output parent directories must exist; output files must have new names, and every output is checked before any work starts. Existing files and aliases are not intentionally replaced. `.csv` selects CSV regardless of case; other export extensions select JSON.
 
 The exit code is 0 on success and 1 on any error, including a scan whose folder cannot be read. Partial results, such as folders that needed administrator rights, still succeed; their `status` field says `partial`.
 

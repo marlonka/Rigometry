@@ -54,10 +54,22 @@
     "Mostrar la versión de la aplicación"
   ],
   [
+    "Print this help",
+    "Diese Hilfe anzeigen",
+    "Afficher cette aide",
+    "Mostrar esta ayuda"
+  ],
+  [
     "Output files must not already exist; parent directories must exist.",
     "Ausgabedateien dürfen noch nicht existieren; übergeordnete Ordner müssen vorhanden sein.",
     "Les fichiers de sortie ne doivent pas déjà exister ; leurs dossiers parents doivent exister.",
     "Los archivos de salida no deben existir; las carpetas superiores deben existir."
+  ],
+  [
+    "Values may also follow an equals sign, as in --scale=1.25.",
+    "Werte können auch nach einem Gleichheitszeichen stehen, etwa --scale=1.25.",
+    "Les valeurs peuvent aussi suivre un signe égal, par exemple --scale=1.25.",
+    "Los valores también pueden ir tras un signo igual, por ejemplo --scale=1.25."
   ],
   [
     "Duplicate option: {0}",
