@@ -26,7 +26,7 @@ Replace the example with the next actual version. Never reuse an existing tag.
 
 ## Automated package
 
-The CI workflow runs on branch and tag pushes. A version tag must match the manifest before the build proceeds. Formatting, Clippy, tests, native verification, package checks and dependency advisories must all pass.
+The CI workflow runs on pull requests, on pushes to `main` and on version tags; other branches can be run by hand from the Actions page. A version tag must match the manifest before the build proceeds. Formatting, Clippy, tests, native verification, package checks and dependency advisories must all pass.
 
 For tags, the workflow uploads the verified Windows and macOS ZIPs and their checksums to a **draft GitHub Release**. The package includes the executable, user guide, license inventory, original third-party notices and per-file checksums. Hardware reports and local audit logs are excluded.
 
