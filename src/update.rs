@@ -139,18 +139,27 @@ impl Platform {
     };
 
     /// Whether `name` is this platform's download of release `version`. The
-    /// Windows archive carries a build time after the platform.
+    /// Windows archive may carry a build time after the platform. Every later
+    /// release has to keep a name this accepts, or installed copies stop
+    /// finding their update: see `docs/releasing.md`.
     fn asset(self, name: &str, version: &str) -> bool {
         match self {
-            // `Rigometry-0.5.0-windows-x64-20261117T073000123Z.zip`
+            // `Rigometry-0.5.0-windows-x64-20261117T073000123Z.zip`, or
+            // `Rigometry-0.5.0-windows-x64.zip` without the build time.
             Self::Windows => name
-                .strip_prefix(&format!("Rigometry-{version}-windows-x64-"))
-                .and_then(|rest| rest.strip_suffix("Z.zip"))
-                .and_then(|stamp| stamp.split_once('T'))
-                .is_some_and(|(day, time)| {
-                    day.len() == 8
-                        && !time.is_empty()
-                        && day.bytes().chain(time.bytes()).all(|b| b.is_ascii_digit())
+                .strip_prefix(&format!("Rigometry-{version}-windows-x64"))
+                .and_then(|rest| rest.strip_suffix(".zip"))
+                .is_some_and(|stamp| {
+                    stamp.is_empty()
+                        || stamp
+                            .strip_prefix('-')
+                            .and_then(|stamp| stamp.strip_suffix('Z'))
+                            .and_then(|stamp| stamp.split_once('T'))
+                            .is_some_and(|(day, time)| {
+                                day.len() == 8
+                                    && !time.is_empty()
+                                    && day.bytes().chain(time.bytes()).all(|b| b.is_ascii_digit())
+                            })
                 }),
             Self::MacOs => name == format!("Rigometry-{version}-macos-universal.zip"),
             Self::Other => false,
