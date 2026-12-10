@@ -1,6 +1,6 @@
 # Rigometry architecture
 
-Rust 2024, Windows 11 x64 and macOS 11 or later, eframe/egui 0.34.3 with Glow and AccessKit. `Cargo.lock` and exact direct dependency versions define the build. Windows APIs and an optionally installed NVIDIA runtime supply real data; there is no web frontend, account service, telemetry backend, or bundled hardware driver.
+Rust 2024, Windows 11 x64 and macOS 11 or later, eframe/egui 0.34.3 with Glow and AccessKit. `Cargo.lock` and exact direct dependency versions define the build. Windows and macOS system interfaces and an optionally installed NVIDIA runtime supply real data; there is no web frontend, account service, telemetry backend, or bundled hardware driver.
 
 ## Modules and ownership
 

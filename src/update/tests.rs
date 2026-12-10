@@ -69,6 +69,59 @@ fn each_platform_takes_its_own_download_with_its_checksum() {
 }
 
 #[test]
+fn the_windows_download_counts_with_or_without_its_build_time() {
+    for (name, counts) in [
+        ("Rigometry-0.5.0-windows-x64-20261117T073000000Z.zip", true),
+        ("Rigometry-0.5.0-windows-x64-20261117T0730Z.zip", true),
+        ("Rigometry-0.5.0-windows-x64.zip", true),
+        ("Rigometry-0.5.0-windows-x64-.zip", false),
+        ("Rigometry-0.5.0-windows-x64-latest.zip", false),
+        ("Rigometry-0.5.0-windows-x64-20261117T073000000.zip", false),
+        ("Rigometry-0.5.0-windows-x64-2026111T073000000Z.zip", false),
+        ("Rigometry-0.5.0-windows-x64-20261117TZ.zip", false),
+        ("Rigometry-0.5.0-windows-x64-20261117T07300x000Z.zip", false),
+        ("Rigometry-0.5.0-windows-x6420261117T073000000Z.zip", false),
+        ("Rigometry-0.5.0-windows-x641.zip", false),
+        ("Rigometry-0.5.0-windows-x64.zip.sha256", false),
+        (
+            "Rigometry-0.5.0-windows-x64-20261117T073000000Z.zip.sha256",
+            false,
+        ),
+        ("Rigometry-0.5.0-windows-x64", false),
+        ("Rigometry-0.5.1-windows-x64.zip", false),
+        ("Rigometry-0.5.0-windows-arm64.zip", false),
+        ("Rigometry-0.5.0-macos-universal.zip", false),
+        ("rigometry-0.5.0-windows-x64.zip", false),
+    ] {
+        assert_eq!(Platform::Windows.asset(name, "0.5.0"), counts, "{name}");
+    }
+    // A release that carries only the plain name is offered like any other.
+    let name = "Rigometry-0.5.0-windows-x64.zip";
+    let mut plain = answer("v0.5.0");
+    plain["assets"][0]["name"] = json!(name);
+    plain["assets"][0]["browser_download_url"] = json!(format!(
+        "https://github.com/{REPO}/releases/download/v0.5.0/{name}"
+    ));
+    let asset = parse_release_for(&plain, Platform::Windows)
+        .unwrap()
+        .asset
+        .unwrap();
+    assert_eq!(asset.name, name);
+    assert_eq!(asset.sha256.as_deref(), Some("a".repeat(64).as_str()));
+    // Its checksum file beside it is never taken for the download.
+    plain["assets"][0]["name"] = json!(format!("{name}.sha256"));
+    plain["assets"][0]["browser_download_url"] = json!(format!(
+        "https://github.com/{REPO}/releases/download/v0.5.0/{name}.sha256"
+    ));
+    assert!(
+        parse_release_for(&plain, Platform::Windows)
+            .unwrap()
+            .asset
+            .is_none()
+    );
+}
+
+#[test]
 fn files_from_elsewhere_drafts_and_odd_tags_are_never_offered() {
     let mut moved = answer("v0.5.0");
     moved["assets"][0]["browser_download_url"] = json!("https://evil.example/x.zip");

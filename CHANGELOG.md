@@ -9,6 +9,7 @@
 - The sidebar shows each page's shortcut wherever its name leaves room, and its update notice opens Settings at **Updates**. Interface scale changes in 5% steps. Reduced motion also turns off animated scrolling. Messages under the page can be dismissed.
 - Fixed: Diagnostics opened and closed a graphics adapter's inventory and its latest sample together; sort arrows showed as boxes on a Mac; a motherboard without firmware details read "Unavailable Unavailable".
 - **Updates from inside the app:** Rigometry asks GitHub every six hours whether a new version is out and shows it in the sidebar. **Settings → Updates → Update and restart** downloads it, checks it against GitHub's SHA-256 checksum, replaces the app in place on Windows and macOS and restarts with your settings. Nothing installs without a click; the automatic check can be turned off. [How updates work](https://github.com/marlonka/Rigometry/blob/main/docs/usage.md#updates)
+- Command line: `-h` and `-V` are short for `--help` and `--version`, a value may follow an equals sign (`--scale=1.25`), and `--theme` takes `dark`, `light` or `system` in any letter case.
 
 ## 0.4.0
 

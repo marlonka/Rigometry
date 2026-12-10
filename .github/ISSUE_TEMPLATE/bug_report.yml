@@ -14,7 +14,7 @@ body:
   - type: input
     id: environment
     attributes:
-      label: Windows version and relevant hardware
+      label: Windows or macOS version and relevant hardware
       description: Include GPU/driver for sensor issues, filesystem for scan issues, or display scale for layout issues.
     validations:
       required: true

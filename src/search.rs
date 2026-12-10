@@ -591,14 +591,15 @@ const fn char_bit(c: char) -> u64 {
     }
 }
 
-/// The mask bit for a word starting with `c` (bits 41..64).
-#[inline]
 /// Characters after which a new word starts for typo tolerance: file names
 /// separate words with spaces, underscores and hyphens alike.
+#[inline]
 fn word_break(c: char) -> bool {
     matches!(c, ' ' | '_' | '-')
 }
 
+/// The mask bit for a word starting with `c` (bits 41..64).
+#[inline]
 fn start_bit(c: char) -> u64 {
     1 << (41 + fold(c) as u32 % 23)
 }
