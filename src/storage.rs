@@ -78,6 +78,14 @@ pub struct ScanSummary {
     pub unplaced_errors: u64,
 }
 
+impl ScanSummary {
+    /// Skipping a link or cloud placeholder is intentional. A failed
+    /// measurement, including a locked or inaccessible entry, loses data.
+    pub fn is_partial(&self) -> bool {
+        self.cancelled || self.stopped_early || self.errors > 0 || !self.incomplete_nodes.is_empty()
+    }
+}
+
 /// Why the scan root itself could not be read, if it could not: the path was
 /// refused, its metadata failed, or the folder could not be listed at all.
 /// Such a scan holds at most one placeholder node and no measurement.
@@ -930,7 +938,7 @@ fn export_status(summary: Option<&ScanSummary>) -> &'static str {
     match summary {
         None => "scanning_partial",
         Some(s) if s.cancelled => "cancelled_partial",
-        Some(s) if s.errors > 0 || s.stopped_early || !s.incomplete_nodes.is_empty() => "partial",
+        Some(s) if s.is_partial() => "partial",
         Some(s) if s.skipped_cloud > 0 || s.skipped_reparse > 0 => "complete_with_exclusions",
         Some(_) => "complete",
     }

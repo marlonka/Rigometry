@@ -1,7 +1,10 @@
+mod results;
+
 use crate::update;
 use crate::{
     hardware,
     model::*,
+    search::{NameMasks, Query},
     storage::{
         self, ScanEvent, ScanHandle, ScanNode, ScanSummary,
         duplicates::{self, DuplicateEvent, DuplicateGroup, DuplicateHandle, DuplicateSummary},
@@ -92,22 +95,24 @@ pub struct State {
     pub selected: usize,
     pub expanded: HashSet<usize>,
     pub filter: String,
-    /// The filter the current `visible` rows were built from.
-    pub visible_filter: String,
-    pub search_error: Option<String>,
+    /// Parsed once per edit, shared by every storage view.
+    query: Result<Query, String>,
     /// The sort to restore when a search that switched to relevance ends.
     sort_before_search: Option<(Sort, bool)>,
-    name_masks: crate::search::NameMasks,
+    name_masks: NameMasks,
     pub view: View,
     pub duplicates: Option<Duplicates>,
     pub sort: Sort,
     pub descending: bool,
     pub visible: Vec<(usize, usize)>,
+    pending_table: Option<results::PendingTable>,
     pub dirty: bool,
     /// A user action is waiting for the rows; skip the scan-time throttle.
     pub urgent: bool,
     pub last_index: Instant,
     pub map_ids: Vec<usize>,
+    /// Current folder and number of nodes of the unfiltered size map.
+    map_source: Option<(usize, usize)>,
     pub map_revision: u64,
     pub adapter: usize,
     pub notice: Option<String>,
@@ -201,6 +206,10 @@ pub struct Duplicates {
     pub visible: Vec<usize>,
     /// Table rows: each visible group followed by its copies.
     pub rows: Vec<DuplicateRow>,
+    pub extra: u64,
+    pub reclaimable: u64,
+    /// Membership stays fixed as new groups arrive from the same scan.
+    matches: Option<Vec<bool>>,
     dirty: bool,
     last_index: Instant,
 }
@@ -288,8 +297,7 @@ impl State {
             selected: 0,
             expanded: HashSet::new(),
             filter: String::new(),
-            visible_filter: String::new(),
-            search_error: None,
+            query: Ok(Query::default()),
             sort_before_search: None,
             name_masks: Default::default(),
             view: View::Hierarchy,
@@ -297,10 +305,12 @@ impl State {
             sort: Sort::Allocated,
             descending: true,
             visible: vec![],
+            pending_table: None,
             dirty: false,
             urgent: false,
             last_index: Instant::now(),
             map_ids: vec![],
+            map_source: None,
             map_revision: 0,
             adapter: 0,
             notice: None,
@@ -406,6 +416,7 @@ impl State {
             }
         }
         self.receive_duplicates(start);
+        self.receive_table();
         self.tick_updates();
         if self.dirty
             && (self.scan.is_none()
@@ -460,7 +471,10 @@ impl State {
         self.cancel_scan();
         // Results name entries of the old tree; dropping them stops the search.
         self.duplicates = None;
+        self.pending_table = None;
         self.nodes = Arc::new(vec![]);
+        self.name_masks = NameMasks::default();
+        self.map_source = None;
         self.visible.clear();
         self.summary = None;
         self.scope = 0;
@@ -558,6 +572,9 @@ impl State {
             summary: None,
             visible: vec![],
             rows: vec![],
+            extra: 0,
+            reclaimable: 0,
+            matches: None,
             dirty: false,
             last_index: Instant::now(),
         });
@@ -609,7 +626,8 @@ impl State {
                 break;
             }
         }
-        if found.dirty
+        if self.view == View::Duplicates
+            && found.dirty
             && (found.handle.is_none()
                 || self.urgent
                 || found.last_index.elapsed() > Duration::from_millis(400))
@@ -622,39 +640,44 @@ impl State {
     }
 
     /// Filters the groups by the search and orders them by savings.
-    pub fn rebuild_duplicates(&mut self) {
+    fn rebuild_duplicates(&mut self) {
         let Some(found) = &mut self.duplicates else {
             return;
         };
         found.dirty = false;
-        let groups = &found.groups;
-        // An invalid search shows its error and no groups, as the table does.
-        let Ok(query) = crate::search::Query::parse(&self.filter) else {
-            found.visible.clear();
-            found.rows.clear();
+        found.rows.clear();
+        found.visible.clear();
+        found.extra = 0;
+        found.reclaimable = 0;
+        let Ok(query) = &self.query else {
             return;
         };
-        let mut visible: Vec<usize> = if query.is_empty() {
-            (0..groups.len()).collect()
-        } else {
-            let masks = self.name_masks.update(&self.nodes, self.scan_generation);
+        if !query.is_empty() && found.matches.is_none() && !found.groups.is_empty() {
             let mut matches = vec![false; self.nodes.len()];
-            for hit in query.search(&self.nodes, masks, found.root) {
-                matches[hit.id] = true;
+            query.visit(&self.nodes, &mut self.name_masks, found.root, |hit| {
+                matches[hit.id] = true
+            });
+            found.matches = Some(matches);
+        }
+        let groups = &found.groups;
+        for (index, group) in groups.iter().enumerate() {
+            if found
+                .matches
+                .as_ref()
+                .is_none_or(|m| group.copies.iter().any(|copy| m[copy.id]))
+            {
+                found.visible.push(index);
+                found.extra += group.copies.len() as u64 - 1;
+                found.reclaimable = found.reclaimable.saturating_add(group.reclaimable);
             }
-            (0..groups.len())
-                .filter(|&g| groups[g].copies.iter().any(|copy| matches[copy.id]))
-                .collect()
-        };
-        visible.sort_by_key(|&g| groups[g].order());
-        found.rows.clear();
-        for &g in &visible {
+        }
+        found.visible.sort_unstable_by_key(|&g| groups[g].order());
+        for &g in &found.visible {
             found.rows.push(DuplicateRow::Group(g));
             found
                 .rows
                 .extend((0..groups[g].copies.len()).map(|c| DuplicateRow::Copy(g, c)));
         }
-        found.visible = visible;
     }
 
     pub fn export_duplicates(&mut self, format: &str) {
@@ -664,7 +687,7 @@ impl State {
         let Some(summary) = found.summary.clone() else {
             return;
         };
-        if self.task.is_some() {
+        if self.task.is_some() || found.dirty {
             return;
         }
         let nodes = self.nodes.clone();
@@ -901,132 +924,6 @@ impl State {
                 let _ = tx.send(TaskResult::Cancelled);
             }
         });
-    }
-    pub fn navigate_scope(&mut self, id: usize) {
-        self.scope = id;
-        self.selected = id;
-        self.expanded.insert(id);
-        self.refresh_now();
-    }
-    /// Searching ranks by relevance until a column is chosen; clearing the
-    /// search restores the sort that was active before it.
-    pub fn filter_changed(&mut self) {
-        // A lone `!` or `^` searches for nothing yet and keeps the sort.
-        let searching = !crate::search::Query::parse(&self.filter).is_ok_and(|q| q.is_empty());
-        if searching && self.sort_before_search.is_none() {
-            self.sort_before_search = Some((self.sort, self.descending));
-            self.sort = Sort::Relevance;
-            self.descending = true;
-        } else if !searching
-            && let Some((sort, descending)) = self.sort_before_search.take()
-            && self.sort == Sort::Relevance
-        {
-            (self.sort, self.descending) = (sort, descending);
-        }
-        self.refresh_now();
-    }
-    /// Rebuild rows on the next frame, even while a scan is streaming in.
-    pub fn refresh_now(&mut self) {
-        self.dirty = true;
-        self.urgent = true;
-        if let Some(found) = &mut self.duplicates {
-            found.dirty = true;
-        }
-    }
-    pub fn rebuild_visible(&mut self) {
-        self.visible.clear();
-        self.dirty = false;
-        self.urgent = false;
-        self.visible_filter.clone_from(&self.filter);
-        if self.nodes.is_empty() {
-            self.map_ids.clear();
-            self.map_revision = self.map_revision.wrapping_add(1);
-            return;
-        }
-        let mut map_ids: Vec<usize> = self.nodes[self.scope]
-            .children
-            .iter()
-            .copied()
-            .filter(|id| self.nodes[*id].allocated > 0)
-            .collect();
-        map_ids.sort_unstable_by_key(|id| std::cmp::Reverse(self.nodes[*id].allocated));
-        // Typing, sorting and expanding keep the map's layout; only new
-        // tiles or sizes lay it out again.
-        if map_ids != self.map_ids || self.scan.is_some() {
-            self.map_ids = map_ids;
-            self.map_revision = self.map_revision.wrapping_add(1);
-        }
-        let query = match crate::search::Query::parse(&self.filter) {
-            Ok(query) => {
-                self.search_error = None;
-                query
-            }
-            Err(error) => {
-                self.search_error = Some(error);
-                return;
-            }
-        };
-        let compare = |a: &usize, b: &usize| {
-            let a = &self.nodes[*a];
-            let b = &self.nodes[*b];
-            let order = match self.sort {
-                Sort::Name => name_order(&a.name, &b.name),
-                Sort::Allocated | Sort::Relevance => a.allocated.cmp(&b.allocated),
-                Sort::Files => a.files.cmp(&b.files),
-            };
-            let order = if self.descending {
-                order.reverse()
-            } else {
-                order
-            };
-            order.then_with(|| a.name.cmp(&b.name))
-        };
-        let largest = self.view == View::Largest;
-        if largest || !query.is_empty() {
-            let masks = self.name_masks.update(&self.nodes, self.scan_generation);
-            let mut hits = query.search(&self.nodes, masks, self.scope);
-            if largest {
-                hits.retain(|hit| !self.nodes[hit.id].is_dir);
-            }
-            if self.sort == Sort::Relevance {
-                // Ties go by name, not size: sizes grow while a scan runs, and
-                // rows must not reshuffle under the pointer.
-                hits.sort_by(|a, b| {
-                    b.score
-                        .cmp(&a.score)
-                        .then_with(|| name_order(&self.nodes[a.id].name, &self.nodes[b.id].name))
-                });
-            } else {
-                hits.sort_by(|a, b| compare(&a.id, &b.id));
-            }
-            self.visible.extend(hits.into_iter().map(|hit| (hit.id, 0)));
-        } else {
-            let mut roots = self.nodes[self.scope].children.clone();
-            roots.sort_by(compare);
-            let mut stack: Vec<_> = roots.into_iter().rev().map(|id| (id, 0)).collect();
-            while let Some((id, depth)) = stack.pop() {
-                self.visible.push((id, depth));
-                if self.expanded.contains(&id) {
-                    let mut children = self.nodes[id].children.clone();
-                    children.sort_by(compare);
-                    stack.extend(children.into_iter().rev().map(|n| (n, depth + 1)));
-                }
-            }
-        }
-    }
-}
-
-/// Case-insensitive name order without allocating: sorting millions of
-/// entries by name must not build two lowercase strings per comparison.
-fn name_order(a: &str, b: &str) -> std::cmp::Ordering {
-    if a.is_ascii() && b.is_ascii() {
-        a.bytes()
-            .map(|c| c.to_ascii_lowercase())
-            .cmp(b.bytes().map(|c| c.to_ascii_lowercase()))
-    } else {
-        a.chars()
-            .flat_map(char::to_lowercase)
-            .cmp(b.chars().flat_map(char::to_lowercase))
     }
 }
 

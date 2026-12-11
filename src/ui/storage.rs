@@ -152,30 +152,47 @@ impl App {
         self.scan_summary(ui, compact);
         ui.add_space(18.);
         self.toolbar(ui);
-        if let Some(error) = &self.state.search_error {
+        if let Some(error) = self.state.search_error() {
             ui.add_space(6.);
             ui.label(
                 RichText::new(td(ui, error))
                     .font(regular(12.5))
                     .color(ui.visuals().warn_fg_color),
             );
-        } else if !self.state.filter.trim().is_empty()
-            && self.state.visible.is_empty()
-            && self.state.visible_filter == self.state.filter
-        {
+        } else if self.state.loading_table() {
             ui.add_space(6.);
-            caption(ui, tx(ui, "No matches below this folder"));
+            caption(ui, tx(ui, "Preparing results…"));
+        } else if self.state.searching() && !self.state.urgent {
+            match self.state.view {
+                View::Hierarchy | View::Largest => {
+                    ui.add_space(6.);
+                    let count = self.state.visible.len();
+                    let text = if count == 0 {
+                        tx(ui, "No matches below this folder")
+                    } else {
+                        let lang = i18n::language(ui);
+                        lang.format("Matches: {0}", &[lang.integer(count as u64)])
+                    };
+                    caption(ui, text);
+                }
+                View::Map => {
+                    ui.add_space(6.);
+                    caption(ui, tx(ui, "Matching folders include all their contents."));
+                }
+                View::Duplicates => {}
+            }
         }
         ui.add_space(12.);
         self.breadcrumbs(ui);
-        ui.add_space(4.);
-        ui.add_space(12.);
+        ui.add_space(16.);
         let viewport_height = ui.ctx().content_rect().height();
         // Measure content consumed above the results, independent of scrolling.
         // Leave room for the selected path, actions and scan notes below them.
         let used_height = ui.cursor().top() - ui.max_rect().top();
         let height = (viewport_height - used_height - 200.).clamp(200., 520.);
-        let split = ui.available_width() >= 840.;
+        let split = ui.available_width() >= 840.
+            && self.state.view == View::Hierarchy
+            && !self.state.searching();
         let clicked = if self.state.view == View::Duplicates {
             self.storage_duplicates(ui);
             None
@@ -445,9 +462,8 @@ impl App {
     /// View switcher, search and export: one row where they fit.
     fn toolbar(&mut self, ui: &mut Ui) {
         let exports = self.state.view != View::Duplicates;
-        let field = 260.;
         let tabs = segmented_width(ui, &["Hierarchy", "Largest files", "Map", "Duplicates"]);
-        // The search block's exact width, so it can end at the page edge.
+        // Let the input use what's left after the tabs, label and exports.
         let text = |ui: &Ui, text: &str, font| {
             ui.painter()
                 .layout_no_wrap(text.to_owned(), font, Color32::WHITE)
@@ -456,9 +472,8 @@ impl App {
         };
         let gap = ui.spacing().item_spacing.x;
         let padding = 2. * ui.spacing().button_padding.x;
-        let block = text(ui, &tx(ui, "Search"), regular(14.))
-            + gap
-            + field
+        let label_width = text(ui, &tx(ui, "Search"), regular(14.)) + gap;
+        let other = label_width
             + if exports {
                 ["CSV", "JSON"]
                     .iter()
@@ -491,29 +506,52 @@ impl App {
                 }
             });
         };
-        if ui.available_width() >= tabs + 24. + block {
+        let inline = ui.available_width() - tabs - 24. - other;
+        if inline >= 250. {
+            let field = inline.min(360.);
             ui.horizontal(|ui| {
                 views(ui, &mut self.state);
-                ui.add_space((ui.available_width() - block - 1.).max(16.));
+                ui.add_space((ui.available_width() - other - field - 1.).max(16.));
                 ui.push_id("storage-filter-export", |ui| {
-                    ui.horizontal(|ui| self.search_row(ui, field))
+                    ui.horizontal(|ui| {
+                        self.search_field(ui, field);
+                        self.scan_exports(ui);
+                    })
                 });
             });
         } else {
             views(ui, &mut self.state);
             ui.add_space(10.);
-            let field = (ui.available_width() - 150.).clamp(120., 420.);
+            let separate = exports && ui.available_width() < other + 182.;
+            let reserved = if separate { label_width } else { other };
+            let field = (ui.available_width() - reserved - 4.).clamp(120., 420.);
             ui.push_id("storage-filter-export", |ui| {
-                ui.horizontal_wrapped(|ui| self.search_row(ui, field))
+                ui.horizontal(|ui| {
+                    self.search_field(ui, field);
+                    if !separate {
+                        self.scan_exports(ui);
+                    }
+                });
+                if separate {
+                    ui.horizontal(|ui| self.scan_exports(ui));
+                }
             });
         }
     }
 
-    fn search_row(&mut self, ui: &mut Ui, field: f32) {
+    fn search_field(&mut self, ui: &mut Ui, field: f32) {
         let filter_label = muted(ui, tx(ui, "Search"), 14.);
+        let find = !Popup::is_any_open(ui.ctx())
+            && ui.input_mut(|input| input.consume_key(Modifiers::COMMAND, Key::F));
+        let can_clear = !self.state.filter.is_empty();
+        let width = if can_clear {
+            field - 30. - ui.spacing().item_spacing.x
+        } else {
+            field
+        };
         let search = ui
             .add_sized(
-                [field, 32.],
+                [width, 32.],
                 TextEdit::singleline(&mut self.state.filter)
                     .id(Id::new("scan-filter"))
                     .margin(vec2(10., 7.))
@@ -521,9 +559,33 @@ impl App {
             )
             .labelled_by(filter_label.id);
         let search = search.on_hover_text(tx(ui, "Words match names and the folders above them. Words of five or more letters forgive one typo.\n'exact   ^prefix   suffix$   !exclude   \"two words\"\next:mp4,mkv   kind:file   kind:dir   path:text\nsize:>500m   size:1g..4g   (k m g t = KiB MiB GiB TiB; kb mb gb tb are decimal)\ntype: image, video, audio, doc, code, archive, disk, app, font"));
-        if search.changed() {
+        if find {
+            use eframe::egui::text::{CCursor, CCursorRange};
+            search.request_focus();
+            search.scroll_to_me(Some(Align::Center));
+            let mut state = TextEdit::load_state(ui.ctx(), search.id).unwrap_or_default();
+            state.cursor.set_char_range(Some(CCursorRange::two(
+                CCursor::new(0),
+                CCursor::new(self.state.filter.chars().count()),
+            )));
+            state.store(ui.ctx(), search.id);
+        }
+        let clear = can_clear && {
+            let label = tx(ui, "Clear search");
+            let button = ui.add_sized([30., 32.], quiet_button(ui, "×"));
+            button.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, &label));
+            button.on_hover_text(label).clicked()
+        };
+        if clear {
+            self.state.filter.clear();
+            search.request_focus();
+        }
+        if search.changed() || clear {
             self.state.filter_changed();
         }
+    }
+
+    fn scan_exports(&mut self, ui: &mut Ui) {
         // The duplicates view offers its own report instead.
         if self.state.view == View::Duplicates {
             return;
@@ -598,13 +660,23 @@ impl App {
             if is_dir && ui.button(tx(ui, "Open folder")).clicked() {
                 self.state.navigate_scope(self.state.selected);
             }
-            if self.state.view != View::Duplicates {
+            if self.state.view != View::Duplicates
+                && !self.state.loading_table()
+                && (!self.state.searching() || self.state.view == View::Map)
+            {
                 ui.add_space(6.);
                 caption(
                     ui,
                     td(
                         ui,
-                        format!("{} entries", lang.integer(self.state.visible.len() as u64)),
+                        format!(
+                            "{} entries",
+                            lang.integer(if self.state.view == View::Map {
+                                self.state.map_ids.len()
+                            } else {
+                                self.state.visible.len()
+                            } as u64)
+                        ),
                     ),
                 );
             }
@@ -622,7 +694,9 @@ impl App {
         let compact = ui.available_width() < 600.;
         // Counting files only says something about folders; the largest-files
         // list has none, so it drops the column.
-        let counts = self.state.view != View::Largest;
+        let flat = self.state.view == View::Largest || self.state.searching();
+        let stacked = flat && compact;
+        let counts = self.state.view != View::Largest && !stacked;
         let total = self.state.nodes[self.state.scope].allocated;
         let mut clicked = None;
         let mut toggle = None;
@@ -683,7 +757,13 @@ impl App {
                             // start after the disclosure and type glyph, numbers
                             // end at the cell's padding.
                             ui.spacing_mut().button_padding.x = 0.;
-                            ui.add_space(if right { 4. } else { NAME_INSET });
+                            ui.add_space(if right {
+                                4.
+                            } else if flat {
+                                NAME_INSET - 28.
+                            } else {
+                                NAME_INSET
+                            });
                             if sort.is_none() {
                                 ui.label(text);
                             } else if ui.add(Button::new(text).wrap().frame(false)).clicked() {
@@ -695,7 +775,8 @@ impl App {
                 header.col(|_| {});
             })
             .body(|body| {
-                body.rows(ROW_HEIGHT, self.state.visible.len(), |mut row| {
+                let height = if stacked { 46. } else { ROW_HEIGHT };
+                body.rows(height, self.state.visible.len(), |mut row| {
                     let (id, depth) = self.state.visible[row.index()];
                     let nodes = &self.state.nodes;
                     let node = &nodes[id];
@@ -708,21 +789,39 @@ impl App {
                             let indent = (depth.min(20) as f32 * 16.)
                                 .min((ui.available_width() - 90.).max(0.));
                             ui.add_space(indent);
-                            if node.is_dir {
+                            if node.is_dir && !flat {
                                 if folder_toggle(ui, &node.name, self.state.expanded.contains(&id))
                                     .clicked()
                                 {
                                     toggle = Some(id);
                                 }
-                            } else {
+                            } else if !flat {
                                 ui.add_space(28.);
                             }
                             // A narrow name column keeps its room for the name.
                             if ui.available_width() > 96. {
                                 entry_glyph(ui, node);
                             }
-                            let response =
-                                ui.add(Label::new(&node.name).truncate().sense(Sense::click()));
+                            let response = if stacked
+                                && let Some(parent) = node.parent.filter(|&p| p != self.state.scope)
+                            {
+                                ui.vertical(|ui| {
+                                    ui.spacing_mut().item_spacing.y = 2.;
+                                    let name = ui.add(
+                                        Label::new(&node.name).truncate().sense(Sense::click()),
+                                    );
+                                    let folder = RichText::new(&nodes[parent].name)
+                                        .font(regular(12.5))
+                                        .color(p.muted);
+                                    let location = ui.add(Label::new(folder).truncate());
+                                    name.union(location)
+                                })
+                                .inner
+                            } else if flat && node.parent != Some(self.state.scope) {
+                                entry_with_folder(ui, nodes, id, self.state.scope)
+                            } else {
+                                ui.add(Label::new(&node.name).truncate().sense(Sense::click()))
+                            };
                             if response.clicked() || response.secondary_clicked() {
                                 self.state.selected = id;
                             }
@@ -921,17 +1020,10 @@ impl App {
             }
             ui.add_space(8.);
         }
-        // Counts describe the groups shown, which the search may narrow.
-        let shown = found.visible.iter().map(|&g| &found.groups[g]);
-        let reclaimable = shown
-            .clone()
-            .map(|g| g.reclaimable)
-            .fold(0, u64::saturating_add);
-        let extra: u64 = shown.map(|g| g.copies.len() as u64 - 1).sum();
         let mut export = None;
         ui.horizontal_wrapped(|ui| {
             let text = match &found.summary {
-                Some(summary) if found.groups.is_empty() => td(
+                Some(summary) if found.groups.is_empty() && summary.status() == "complete" => td(
                     ui,
                     format!(
                         "No copies among {} files of at least {}",
@@ -939,7 +1031,10 @@ impl App {
                         ui_bytes(ui, summary.min_size)
                     ),
                 ),
-                _ if found.visible.is_empty() && !found.groups.is_empty() => {
+                _ if found.visible.is_empty()
+                    && !found.groups.is_empty()
+                    && self.state.search_error().is_none() =>
+                {
                     tx(ui, "No sets of copies match the search")
                 }
                 _ => td(
@@ -947,8 +1042,8 @@ impl App {
                     format!(
                         "{} sets of copies · {} extra copies · up to {} reclaimable",
                         lang.integer(found.visible.len() as u64),
-                        lang.integer(extra),
-                        ui_bytes(ui, reclaimable)
+                        lang.integer(found.extra),
+                        ui_bytes(ui, found.reclaimable)
                     ),
                 ),
             };
@@ -963,7 +1058,7 @@ impl App {
                 if let Some(status) = status {
                     badge(ui, &tx(ui, status), p.warn);
                 }
-                if !found.visible.is_empty() {
+                if !found.visible.is_empty() && !self.state.urgent {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         ui.add_enabled_ui(self.state.task.is_none(), |ui| {
                             for format in ["JSON", "CSV"] {
@@ -1034,21 +1129,7 @@ impl App {
                                         ui.push_id(("copy", id), |ui| {
                                             ui.add_space(20.);
                                             entry_glyph(ui, node);
-                                            let folder = relative_folder(nodes, id, found.root);
-                                            let mut job = text::LayoutJob::default();
-                                            job.append(
-                                                &node.name,
-                                                0.,
-                                                TextFormat::simple(regular(14.), p.text),
-                                            );
-                                            job.append(
-                                                &folder,
-                                                12.,
-                                                TextFormat::simple(regular(12.5), p.faint),
-                                            );
-                                            let response = ui.add(
-                                                Label::new(job).truncate().sense(Sense::click()),
-                                            );
+                                            let response = entry_with_folder(ui, nodes, id, found.root);
                                             if response.clicked() || response.secondary_clicked() {
                                                 self.state.selected = id;
                                             }
@@ -1181,11 +1262,8 @@ impl App {
             let offset = rect.min - self.map_origin;
             for &(id, tile, kind) in &self.map_cache {
                 let rect = tile.translate(offset);
-                if rect.width() < 1. || rect.height() < 1. {
-                    continue;
-                }
                 let node = &self.state.nodes[id];
-                let r = rect.shrink(1.);
+                let r = rect.shrink(1.0_f32.min(rect.width().min(rect.height()) * 0.2));
                 let base = p.tiles[kind];
                 // Tiles too small to point at are painted, not made interactive:
                 // a folder of thousands of files must not cost a widget each.
@@ -1198,7 +1276,8 @@ impl App {
                     Id::new(("tile", self.state.scan_generation, id)),
                     Sense::click(),
                 );
-                let accessible_label = format!("{} {}", node.name, node_size(ui, node, true));
+                let size = node_size(ui, node, true);
+                let accessible_label = format!("{} {size}", node.name);
                 response.widget_info(|| {
                     WidgetInfo::labeled(WidgetType::Button, true, &accessible_label)
                 });
@@ -1221,19 +1300,26 @@ impl App {
                         StrokeKind::Inside,
                     );
                 }
-                if r.width() > 64. && r.height() > 44. {
+                if r.width() > 50. && r.height() > 28. {
                     let painter = ui.painter().with_clip_rect(r.shrink(6.));
-                    for (text, font, alpha, y) in [
-                        (node.name.clone(), medium(13.), 1., 9.),
-                        (node_size(ui, node, true), regular(12.), 0.78, 28.),
-                    ] {
-                        let color = p.tile_text.gamma_multiply(alpha);
-                        let mut job = text::LayoutJob::simple_singleline(text, font, color);
-                        job.wrap.max_width = r.width() - 20.;
-                        job.wrap.max_rows = 1;
-                        job.wrap.break_anywhere = true;
-                        let galley = ui.fonts_mut(|fonts| fonts.layout_job(job));
-                        painter.galley(r.left_top() + vec2(10., y), galley, color);
+                    let mut job = text::LayoutJob::simple_singleline(
+                        node.name.clone(),
+                        medium(13.),
+                        p.tile_text,
+                    );
+                    job.wrap.max_width = r.width() - 16.;
+                    job.wrap.max_rows = 1;
+                    job.wrap.break_anywhere = true;
+                    let name = ui.fonts_mut(|fonts| fonts.layout_job(job));
+                    painter.galley(r.left_top() + vec2(8., 7.), name, p.tile_text);
+                    // A truncated number or missing unit can misstate a size.
+                    if r.height() >= 48. {
+                        let color = p.tile_text.gamma_multiply(0.82);
+                        let size = size.replace(".00 ", " ").replace(",00 ", " ");
+                        let value = painter.layout_no_wrap(size, regular(12.), color);
+                        if value.size().x <= r.width() - 16. {
+                            painter.galley(r.left_top() + vec2(8., 26.), value, color);
+                        }
                     }
                 }
                 if response.clicked() || response.secondary_clicked() {
@@ -1328,6 +1414,23 @@ fn minimum_label(ui: &Ui, size: u64) -> String {
     }
 }
 
+/// Show just enough of each visible path to distinguish identical names.
+fn entry_with_folder(ui: &mut Ui, nodes: &[ScanNode], id: usize, root: usize) -> Response {
+    let p = palette(ui);
+    let mut job = text::LayoutJob::default();
+    job.append(
+        &nodes[id].name,
+        0.,
+        TextFormat::simple(regular(14.), p.text),
+    );
+    job.append(
+        &relative_folder(nodes, id, root),
+        12.,
+        TextFormat::simple(regular(12.5), p.muted),
+    );
+    ui.add(Label::new(job).truncate().sense(Sense::click()))
+}
+
 /// The folder holding `id`, from the searched folder `root` down: the part
 /// that tells copies apart, where a full path would be cut off before it.
 fn relative_folder(nodes: &[ScanNode], id: usize, root: usize) -> String {
@@ -1340,11 +1443,12 @@ fn relative_folder(nodes: &[ScanNode], id: usize, root: usize) -> String {
             names.push(
                 std::path::Path::new(name)
                     .file_name()
-                    .map_or(name.clone(), |n| n.to_string_lossy().into_owned()),
+                    .and_then(|n| n.to_str())
+                    .unwrap_or(name),
             );
             break;
         }
-        names.push(name.clone());
+        names.push(name.as_str());
         next = nodes[folder].parent;
     }
     names.reverse();
@@ -1557,8 +1661,7 @@ fn folder_toggle(ui: &mut Ui, name: &str, expanded: bool) -> Response {
 
 fn scan_status_color(state: &State, p: &theme::Palette) -> Color32 {
     match &state.summary {
-        Some(s) if s.cancelled || s.stopped_early => p.warn,
-        Some(s) if s.errors.saturating_sub(s.denied.saturating_add(s.locked)) > 0 => p.warn,
+        Some(s) if s.is_partial() => p.warn,
         Some(_) => p.memory,
         None => p.faint,
     }
@@ -1567,17 +1670,14 @@ fn scan_status_color(state: &State, p: &theme::Palette) -> Color32 {
 pub(super) fn scan_status(state: &State) -> String {
     let lang = state.settings.language.resolve();
     if let Some(s) = &state.summary {
-        // Refused and locked entries are expected on system drives: protected
-        // folders need an administrator, files Windows holds open keep lower
-        // bounds. Only other errors make a scan partial.
         let other = s.errors.saturating_sub(s.denied.saturating_add(s.locked));
         let status = if s.cancelled {
             "Partial · cancelled"
         } else if s.stopped_early {
             "Partial · stopped early"
-        } else if other > 0 {
+        } else if s.is_partial() {
             "Partial"
-        } else if s.denied > 0 || s.skipped_cloud > 0 || s.skipped_reparse > 0 {
+        } else if s.skipped_cloud > 0 || s.skipped_reparse > 0 {
             "Complete with exclusions"
         } else {
             "Complete"
@@ -1592,6 +1692,10 @@ pub(super) fn scan_status(state: &State) -> String {
         if s.denied > 0 {
             text += " · ";
             text += &lang.format("{0} need administrator rights", &[lang.integer(s.denied)]);
+        }
+        if s.locked > 0 {
+            text += " · ";
+            text += &lang.format("{0} in use by other programs", &[lang.integer(s.locked)]);
         }
         if other > 0 {
             text += " · ";
@@ -1628,30 +1732,34 @@ fn scan_actions_width(ui: &Ui) -> f32 {
         + 2. * ui.spacing().item_spacing.x
 }
 
-// Balanced binary subdivision: O(n log n), no zero-area hit targets or fictitious weights.
+// The closest split to half the weight keeps neighboring tiles comparable.
+// Pass subtotals down and stop before creating invisible subpixel tiles.
 pub fn treemap_tiles(ids: &[usize], nodes: &[ScanNode], rect: Rect) -> Vec<(usize, Rect)> {
-    fn split(ids: &[usize], nodes: &[ScanNode], rect: Rect, out: &mut Vec<(usize, Rect)>) {
-        if ids.is_empty() {
+    fn split(
+        ids: &[usize],
+        nodes: &[ScanNode],
+        rect: Rect,
+        total: u128,
+        out: &mut Vec<(usize, Rect)>,
+    ) {
+        if total == 0 || rect.width() < 1. || rect.height() < 1. {
             return;
         }
         if ids.len() == 1 {
             out.push((ids[0], rect));
             return;
         }
-        let total: f64 = ids.iter().map(|id| nodes[*id].allocated as f64).sum();
-        if total <= 0. {
-            return;
-        }
-        let mut sum = 0.;
+        let mut sum = nodes[ids[0]].allocated as u128;
         let mut cut = 1;
-        for (i, id) in ids.iter().enumerate().take(ids.len() - 1) {
-            sum += nodes[*id].allocated as f64;
-            cut = i + 1;
-            if sum >= total / 2. {
+        while cut < ids.len() - 1 && sum * 2 < total {
+            let next = sum + nodes[ids[cut]].allocated as u128;
+            if (next * 2).abs_diff(total) > total - sum * 2 {
                 break;
             }
+            sum = next;
+            cut += 1;
         }
-        let fraction = (sum / total) as f32;
+        let fraction = (sum as f64 / total as f64) as f32;
         let (a, b) = if rect.width() >= rect.height() {
             let x = rect.left() + rect.width() * fraction;
             (
@@ -1665,10 +1773,11 @@ pub fn treemap_tiles(ids: &[usize], nodes: &[ScanNode], rect: Rect) -> Vec<(usiz
                 Rect::from_min_max(pos2(rect.left(), y), rect.max),
             )
         };
-        split(&ids[..cut], nodes, a, out);
-        split(&ids[cut..], nodes, b, out);
+        split(&ids[..cut], nodes, a, sum, out);
+        split(&ids[cut..], nodes, b, total - sum, out);
     }
     let mut out = Vec::new();
-    split(ids, nodes, rect, &mut out);
+    let total = ids.iter().map(|&id| nodes[id].allocated as u128).sum();
+    split(ids, nodes, rect, total, &mut out);
     out
 }

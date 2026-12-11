@@ -345,6 +345,11 @@ fn storage_scan_drill_down_largest_files_and_filter_use_real_results() {
         );
         for label in ["CSV", "JSON"] {
             let rect = harness.get_by_role_and_label(Role::Button, label).rect();
+            let csv = harness.get_by_role_and_label(Role::Button, "CSV").rect();
+            assert!(
+                (rect.center().y - csv.center().y).abs() < 2. && rect.height() <= 34. * ppp,
+                "The export buttons must stay together without wrapping at {pixels:?}: {rect:?}"
+            );
             assert!(
                 rect.right() <= page_right + 1.,
                 "{label} escapes the page at {pixels:?}"
@@ -366,6 +371,14 @@ fn storage_scan_drill_down_largest_files_and_filter_use_real_results() {
         );
         assert!(result.right() <= page_right + 1.);
         if pixels.x == 1440. {
+            let search = harness
+                .get_by_role_and_label(Role::TextInput, "Search")
+                .rect();
+            let map = harness.get_by_role_and_label(Role::Button, "Map").rect();
+            assert!(
+                (search.center().y - map.center().y).abs() < 3.,
+                "The toolbar fits on a single row at desktop width"
+            );
             let last_row = ["Empty", "Projects_日本語", "small.txt"]
                 .iter()
                 .map(|name| {
@@ -540,7 +553,7 @@ fn storage_scan_drill_down_largest_files_and_filter_use_real_results() {
     search(&mut harness, "");
     let state = &harness.state().state;
     assert_eq!(state.sort, Sort::Allocated);
-    assert!(state.search_error.is_none());
+    assert!(state.search_error().is_none());
     // The folder opened earlier stays expanded in the restored hierarchy.
     let rows: Vec<_> = state
         .visible
@@ -556,6 +569,168 @@ fn storage_scan_drill_down_largest_files_and_filter_use_real_results() {
             ("Empty", 0)
         ]
     );
+}
+
+#[test]
+fn map_tiles_are_proportional_disjoint_and_omit_invisible_branches() {
+    let mut nodes: Vec<_> = [49, 49, 2]
+        .into_iter()
+        .enumerate()
+        .map(|(id, allocated)| crate::storage::ScanNode {
+            id,
+            parent: None,
+            name: id.to_string(),
+            is_dir: false,
+            logical: allocated,
+            allocated,
+            files: 1,
+            children: vec![],
+            note: String::new(),
+            incomplete: false,
+        })
+        .collect();
+    let area = Rect::from_min_size(pos2(11., 13.), vec2(200., 100.));
+    let tiles = storage::treemap_tiles(&[0, 1, 2], &nodes, area);
+    assert_eq!(tiles.len(), 3);
+    for (index, &(id, tile)) in tiles.iter().enumerate() {
+        assert!(area.contains_rect(tile));
+        let expected = nodes[id].allocated as f32 * area.area() / 100.;
+        assert!((tile.area() - expected).abs() < 0.01);
+        assert!(
+            tiles[..index]
+                .iter()
+                .all(|(_, other)| !other.intersect(tile).is_positive())
+        );
+    }
+    assert!(tiles[0].1.width() < 100., "49% is closer to half than 98%");
+    nodes[0].allocated = u64::MAX;
+    nodes[1].allocated = u64::MAX;
+    let tiles = storage::treemap_tiles(&[0, 1, 2], &nodes, area);
+    assert_eq!(tiles.len(), 2);
+    assert!(
+        tiles
+            .iter()
+            .all(|(_, rect)| rect.area() == area.area() / 2.)
+    );
+}
+
+#[test]
+fn incomplete_scans_are_visible_even_when_only_locked_files_are_missing() {
+    use crate::storage::ScanSummary;
+    let mut state = State::fixture(crate::state::Settings {
+        language: Language::English,
+        ..Default::default()
+    });
+    state.summary = Some(ScanSummary {
+        locked: 1,
+        errors: 1,
+        ..Default::default()
+    });
+    let text = storage::scan_status(&state);
+    assert!(
+        text.starts_with("Partial") && text.contains("1 in use by other programs"),
+        "{text}"
+    );
+    state.summary = Some(ScanSummary {
+        denied: 2,
+        errors: 2,
+        ..Default::default()
+    });
+    assert!(storage::scan_status(&state).starts_with("Partial"));
+    state.summary = Some(ScanSummary {
+        skipped_cloud: 1,
+        ..Default::default()
+    });
+    assert!(storage::scan_status(&state).starts_with("Complete with exclusions"));
+}
+
+#[test]
+fn keyboard_search_replaces_the_query_filters_the_map_and_clears_in_place() {
+    let fixture = tempfile::tempdir().unwrap();
+    for folder in ["Work", "Archive"] {
+        let dir = fixture.path().join(folder);
+        fs::create_dir(&dir).unwrap();
+        fs::write(dir.join("notes.txt"), [3u8; 8192]).unwrap();
+    }
+    fs::write(fixture.path().join("photo.jpg"), [5u8; 4096]).unwrap();
+    let mut harness = app_harness();
+    navigate(&mut harness, "Storage");
+    type_scan_path(&mut harness, fixture.path());
+    harness.key_press(Key::Enter);
+    harness.step();
+    wait_for_scan(&mut harness);
+    harness.state_mut().state.settings.reduce_motion = true;
+    theme::apply(&harness.ctx, &harness.state().state.settings);
+    let find = |harness: &mut Harness<'_, App>, query: &str| {
+        harness.key_press_modifiers(Modifiers::COMMAND, Key::F);
+        harness.run_steps(2);
+        harness.event(Event::Text(query.to_owned()));
+        harness.run_steps(3);
+        assert_eq!(harness.state().state.filter, query);
+    };
+    find(&mut harness, "übersicht");
+    find(&mut harness, "notes");
+    assert!(harness.query_by_label("Matches: 2").is_some());
+    for folder in ["Work", "Archive"] {
+        assert!(
+            harness
+                .query_all(By::new().role(Role::Label))
+                .any(|label| label
+                    .accesskit_node()
+                    .value()
+                    .is_some_and(|text| text.contains("notes.txt") && text.contains(folder))),
+            "Missing folder context for {folder}"
+        );
+    }
+    navigate(&mut harness, "Map");
+    let state = &harness.state().state;
+    assert_eq!(state.map_ids.len(), 2);
+    assert!(
+        state
+            .map_ids
+            .iter()
+            .all(|&id| state.nodes[id].name == "notes.txt")
+    );
+    find(&mut harness, "type:image");
+    let state = &harness.state().state;
+    assert_eq!(state.map_ids.len(), 1);
+    let size = Language::English.bytes(state.nodes[state.map_ids[0]].allocated);
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Button, &format!("photo.jpg {size}"))
+            .is_some()
+    );
+    for (theme, pixels, scale) in [
+        ("Dark", vec2(1920., 1080.), 1.),
+        ("Light", vec2(1080., 720.), 1.5),
+    ] {
+        let settings = &mut harness.state_mut().state.settings;
+        settings.theme = theme.into();
+        settings.scale = scale;
+        theme::apply(&harness.ctx, &harness.state().state.settings);
+        harness.run_steps(3);
+        set_window_pixels(&mut harness, pixels);
+        harness.key_press_modifiers(Modifiers::COMMAND, Key::F);
+        harness.run_steps(3);
+        let input = harness
+            .get_by_role_and_label(Role::TextInput, "Search")
+            .rect();
+        let clear = harness
+            .get_by_role_and_label(Role::Button, "Clear search")
+            .rect();
+        assert!(
+            input.right() <= clear.left() && (input.center().y - clear.center().y).abs() < 2.,
+            "Search and Clear must stay side by side at {pixels:?}: {input:?} {clear:?}"
+        );
+        assert!(Rect::from_min_size(Pos2::ZERO, pixels).contains_rect(clear));
+    }
+    click(&harness, Role::Button, "Clear search");
+    harness.run_steps(3);
+    assert!(harness.state().state.filter.is_empty());
+    assert_eq!(harness.state().state.map_ids.len(), 3);
+    harness.event(Event::Text("ext:jpg".into()));
+    harness.run_steps(3);
+    assert_eq!(harness.state().state.filter, "ext:jpg");
 }
 
 #[test]

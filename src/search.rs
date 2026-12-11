@@ -9,7 +9,7 @@
 
 use crate::storage::{self, ScanNode};
 
-/// Positive tokens tracked per query (matches `Inherit::best`).
+/// Positive tokens tracked in each folder's score array.
 const MAX_TOKENS: usize = 8;
 /// Fuzzy words this long forgive one typo.
 const TYPO_MIN_LEN: usize = 5;
@@ -48,12 +48,9 @@ pub enum Content {
 }
 
 pub fn content(name: &str) -> Content {
-    let Some((stem, extension)) = name.rsplit_once('.') else {
+    let Some(extension) = extension(name) else {
         return Content::Other;
     };
-    if stem.is_empty() {
-        return Content::Other;
-    }
     let extension = extension.to_ascii_lowercase();
     let group = TYPES
         .iter()
@@ -115,7 +112,8 @@ enum Kind {
 pub struct Query {
     tokens: Vec<Token>,
     kind: Option<Kind>,
-    exts: Vec<Vec<char>>,
+    /// None means unrestricted. An empty intersection matches no files.
+    exts: Option<Vec<String>>,
     size: Option<(u64, u64)>,
     paths: Vec<String>,
 }
@@ -163,13 +161,13 @@ impl Query {
     pub fn is_empty(&self) -> bool {
         self.tokens.is_empty()
             && self.kind.is_none()
-            && self.exts.is_empty()
+            && self.exts.is_none()
             && self.size.is_none()
             && self.paths.is_empty()
     }
 
     fn wants_dirs(&self) -> bool {
-        matches!(self.kind, None | Some(Kind::Dir)) && self.exts.is_empty()
+        matches!(self.kind, None | Some(Kind::Dir)) && self.exts.is_none()
     }
 
     fn wants_files(&self) -> bool {
@@ -214,21 +212,25 @@ impl Query {
     fn filter(&mut self, k: &str, v: &str) -> Result<bool, ()> {
         match k.to_ascii_lowercase().as_str() {
             "ext" => {
+                let mut values = Vec::new();
                 for e in v.split(',').map(|e| e.trim_start_matches('.')) {
                     if e.is_empty() {
                         return Err(());
                     }
-                    self.exts.push(e.chars().map(fold).collect());
+                    values.push(e.chars().map(fold).collect());
                 }
+                self.restrict_extensions(values);
             }
             "type" => {
+                let mut values = Vec::new();
                 for t in v.split(',') {
                     let (_, exts) = TYPES
                         .iter()
                         .find(|(n, _)| n.eq_ignore_ascii_case(t))
                         .ok_or(())?;
-                    self.exts.extend(exts.iter().map(|e| e.chars().collect()));
+                    values.extend(exts.iter().map(|&e| e.to_owned()));
                 }
+                self.restrict_extensions(values);
             }
             "kind" => {
                 let kind = match v.to_ascii_lowercase().as_str() {
@@ -236,10 +238,7 @@ impl Query {
                     "dir" | "folder" | "d" => Kind::Dir,
                     _ => return Err(()),
                 };
-                self.kind = Some(match self.kind {
-                    Some(other) if other != kind => Kind::Neither,
-                    _ => kind,
-                });
+                self.restrict_kind(kind);
             }
             "size" => {
                 let (lo, hi) = range(v)?;
@@ -253,6 +252,26 @@ impl Query {
         Ok(true)
     }
 
+    fn restrict_extensions(&mut self, mut values: Vec<String>) {
+        values.sort_unstable();
+        values.dedup();
+        match &mut self.exts {
+            Some(current) => current.retain(|ext| values.binary_search(ext).is_ok()),
+            None => self.exts = Some(values),
+        }
+    }
+
+    fn restrict_kind(&mut self, kind: Kind) {
+        self.kind = Some(match self.kind {
+            Some(other) if other != kind => Kind::Neither,
+            _ => kind,
+        });
+    }
+
+    pub fn files_only(&mut self) {
+        self.restrict_kind(Kind::File);
+    }
+
     fn positive(&self) -> impl Iterator<Item = &Token> {
         self.tokens.iter().filter(|t| !t.negate)
     }
@@ -264,18 +283,72 @@ impl Query {
     /// Scans run in id order, where a parent always precedes its children,
     /// so one linear pass sees every folder before its contents. Only
     /// folders keep state: their best score per word for descendants.
-    /// `masks` holds each entry's name mask (`NameMasks`).
-    pub fn search(&self, nodes: &[ScanNode], masks: &[u64], scope: usize) -> Vec<Hit> {
-        const OUTSIDE: u32 = u32::MAX;
+    pub fn search(&self, nodes: &[ScanNode], cache: &mut NameMasks, scope: usize) -> Vec<Hit> {
         let mut hits = Vec::new();
-        if scope >= nodes.len() || masks.len() != nodes.len() {
-            return hits;
+        self.visit(nodes, cache, scope, |hit| hits.push(hit));
+        hits
+    }
+
+    /// Duplicate filtering only needs membership, so it can consume hits
+    /// directly without storing or sorting a second list of search results.
+    pub fn visit(
+        &self,
+        nodes: &[ScanNode],
+        cache: &mut NameMasks,
+        scope: usize,
+        mut emit: impl FnMut(Hit),
+    ) {
+        let (wants_dirs, wants_files) = (self.wants_dirs(), self.wants_files());
+        if scope >= nodes.len()
+            || (!wants_dirs && !wants_files)
+            || self.exts.as_ref().is_some_and(Vec::is_empty)
+            || self.size.is_some_and(|(lo, hi)| lo > hi)
+        {
+            return;
+        }
+        let candidate = |node: &ScanNode| {
+            (if node.is_dir { wants_dirs } else { wants_files }) && self.cheap_filters_ok(node)
+        };
+        let masks = if self.tokens.is_empty() {
+            &[][..]
+        } else {
+            cache.update(nodes)
+        };
+        let mut name = Name::default();
+        // A single positive word must match the entry itself. At the scan
+        // root, neither it nor attribute-only filters need folder state.
+        if scope == 0 && self.paths.is_empty() {
+            match self.tokens.as_slice() {
+                [] => {
+                    for node in &nodes[1..] {
+                        if candidate(node) {
+                            emit(Hit {
+                                id: node.id,
+                                score: 0,
+                            });
+                        }
+                    }
+                    return;
+                }
+                [word] if !word.negate => {
+                    for (id, node) in nodes.iter().enumerate().skip(1) {
+                        if !word.fits(masks[id]) || !candidate(node) {
+                            continue;
+                        }
+                        name.load(&node.name);
+                        if let Some(score) = token_score(&name, word) {
+                            emit(Hit { id, score });
+                        }
+                    }
+                    return;
+                }
+                _ => {}
+            }
         }
         let positive: Vec<&Token> = self.positive().collect();
         let negative: Vec<&Token> = self.tokens.iter().filter(|t| t.negate).collect();
         let all = (1u32 << positive.len()) - 1;
-        let (wants_dirs, wants_files) = (self.wants_dirs(), self.wants_files());
-        let mut name = Name::default();
+        const OUTSIDE: u32 = u32::MAX;
         // Folder id -> index into `folders`; OUTSIDE when not below scope
         // or excluded. Ids before the scope cannot descend from it.
         let mut slot = vec![OUTSIDE; nodes.len() - scope];
@@ -299,8 +372,7 @@ impl Query {
             };
             let inherited = folders[from as usize];
             let descend = node.is_dir && !node.children.is_empty();
-            let candidate =
-                if node.is_dir { wants_dirs } else { wants_files } && self.cheap_filters_ok(node);
+            let candidate = candidate(node);
             // Entries that fail a filter need no scoring unless their name
             // counts for descendants.
             if !descend && !candidate {
@@ -309,10 +381,9 @@ impl Query {
             // Most names lack a letter of every word: reject on the cached
             // mask before decoding and folding them.
             let mut own = [None; MAX_TOKENS];
-            let m = masks[id];
-            if self.tokens.iter().any(|t| t.fits(m)) {
+            if !self.tokens.is_empty() && self.tokens.iter().any(|t| t.fits(masks[id])) {
                 name.load(&node.name);
-                if negative.iter().any(|t| token_matches(&name, t)) {
+                if negative.iter().any(|t| token_score(&name, t).is_some()) {
                     continue;
                 }
                 for (o, tok) in own.iter_mut().zip(&positive) {
@@ -338,10 +409,16 @@ impl Query {
                 if !path.ends_with('\\') {
                     path.push('\\');
                 }
-                path.push_str(&node.name.to_lowercase());
+                if node.name.is_ascii() {
+                    let start = path.len();
+                    path.push_str(&node.name);
+                    path[start..].make_ascii_lowercase();
+                } else {
+                    path.push_str(&node.name.to_lowercase());
+                }
             }
             if matched && self.paths.iter().all(|p| path.contains(p.as_str())) {
-                hits.push(Hit { id, score });
+                emit(Hit { id, score });
             }
             if descend {
                 let mut best = inherited;
@@ -355,13 +432,36 @@ impl Query {
                 }
             }
         }
-        hits
+    }
+
+    /// Matching folders already include their contents. Keep only the first
+    /// match on each branch so no byte occupies two areas of the size map.
+    pub fn map_entries(
+        &self,
+        nodes: &[ScanNode],
+        cache: &mut NameMasks,
+        scope: usize,
+    ) -> Vec<usize> {
+        let mut covered = vec![false; nodes.len()];
+        self.visit(nodes, cache, scope, |hit| covered[hit.id] = true);
+        let mut entries = Vec::new();
+        for node in nodes.iter().skip(scope.saturating_add(1)) {
+            if node.parent.is_some_and(|parent| covered[parent]) {
+                covered[node.id] = true;
+            } else if covered[node.id] {
+                entries.push(node.id);
+            }
+        }
+        entries
     }
 
     fn cheap_filters_ok(&self, node: &ScanNode) -> bool {
         self.size
             .is_none_or(|(lo, hi)| (lo..=hi).contains(&node.allocated))
-            && (self.exts.is_empty() || (!node.is_dir && ext_ok(&node.name, &self.exts)))
+            && self
+                .exts
+                .as_ref()
+                .is_none_or(|exts| ext_ok(&node.name, exts))
     }
 }
 
@@ -370,18 +470,12 @@ impl Query {
 /// of decoding every name. Extends as a running scan adds entries.
 #[derive(Default)]
 pub struct NameMasks {
-    /// Scan generation and tree identity the masks were computed for.
-    key: (u64, usize),
     masks: Vec<u64>,
 }
 
 impl NameMasks {
-    pub fn update(&mut self, nodes: &std::sync::Arc<Vec<ScanNode>>, generation: u64) -> &[u64] {
-        let key = (generation, std::sync::Arc::as_ptr(nodes) as usize);
-        if self.key != key || self.masks.len() > nodes.len() {
-            self.key = key;
-            self.masks.clear();
-        }
+    /// The owner starts a new cache with each append-only scan.
+    fn update(&mut self, nodes: &[ScanNode]) -> &[u64] {
         let mut name = Name::default();
         let start = self.masks.len();
         self.masks.extend(nodes[start..].iter().map(|n| {
@@ -504,7 +598,7 @@ fn range(v: &str) -> Result<(u64, u64), ()> {
         return Ok((parse_size(r)?, u64::MAX));
     }
     if let Some(r) = v.strip_prefix('>') {
-        return Ok((parse_size(r)?.saturating_add(1), u64::MAX));
+        return Ok((parse_size(r)?.checked_add(1).ok_or(())?, u64::MAX));
     }
     if let Some(r) = v.strip_prefix("<=") {
         return Ok((0, parse_size(r)?));
@@ -523,45 +617,62 @@ fn range(v: &str) -> Result<(u64, u64), ()> {
 /// Units as the rest of the app labels them: `k` `m` `g` `t` and the IEC
 /// `kib`..`tib` are binary, matching the table; SI `kb`..`tb` are decimal.
 pub(crate) fn parse_size(s: &str) -> Result<u64, ()> {
-    // German, French and Spanish write 1,5g. A comma before exactly three
-    // digits reads as a thousands separator in English, so it is refused.
-    if let Some((_, decimals)) = s.split_once(',') {
-        let digits = decimals.chars().take_while(char::is_ascii_digit).count();
-        if digits == 3 {
-            return Err(());
-        }
-    }
-    let s = &s.replacen(',', ".", 1);
-    let i = s
-        .find(|c: char| !(c.is_ascii_digit() || c == '.'))
+    let end = s
+        .find(|c: char| !c.is_ascii_digit() && !matches!(c, '.' | ','))
         .unwrap_or(s.len());
-    let n: f64 = s[..i].parse().map_err(|_| ())?;
-    let unit: f64 = match s[i..].to_ascii_lowercase().as_str() {
-        "" | "b" => 1.,
-        "k" | "kib" => 1024f64,
-        "m" | "mib" => 1024f64.powi(2),
-        "g" | "gib" => 1024f64.powi(3),
-        "t" | "tib" => 1024f64.powi(4),
-        "kb" => 1e3,
-        "mb" => 1e6,
-        "gb" => 1e9,
-        "tb" => 1e12,
+    let unit: u64 = match s[end..].to_ascii_lowercase().as_str() {
+        "" | "b" => 1,
+        "k" | "kib" => 1 << 10,
+        "m" | "mib" => 1 << 20,
+        "g" | "gib" => 1 << 30,
+        "t" | "tib" => 1 << 40,
+        "kb" => 1_000,
+        "mb" => 1_000_000,
+        "gb" => 1_000_000_000,
+        "tb" => 1_000_000_000_000,
         _ => return Err(()),
     };
-    let bytes = (n * unit).round();
-    if bytes.is_finite() && bytes >= 0. {
-        Ok(bytes.min(u64::MAX as f64) as u64)
-    } else {
-        Err(())
+    let number = &s[..end];
+    let (whole, fraction) = number.split_once(['.', ',']).unwrap_or((number, ""));
+    // Refuse ambiguous English thousands separators such as 1,000.
+    if (whole.is_empty() && fraction.is_empty())
+        || (number.contains(',') && fraction.len() == 3)
+        || !fraction.bytes().all(|b| b.is_ascii_digit())
+    {
+        return Err(());
     }
+    let whole = if whole.is_empty() {
+        0
+    } else {
+        whole.parse::<u64>().map_err(|_| ())?
+    };
+    // Multiply the fractional digits from right to left, retaining tenths
+    // of a byte for rounding. The carry never exceeds ten times the unit.
+    let tenths = fraction.bytes().rev().fold(0, |carry, digit| {
+        u64::from(digit - b'0') * unit + carry / 10
+    });
+    whole
+        .checked_mul(unit)
+        .and_then(|n| n.checked_add((tenths + 5) / 10))
+        .ok_or(())
 }
 
-fn ext_ok(name: &str, exts: &[Vec<char>]) -> bool {
-    let Some((_, ext)) = name.rsplit_once('.') else {
+/// A leading dot alone does not give a hidden file an extension.
+fn extension(name: &str) -> Option<&str> {
+    let (stem, ext) = name.rsplit_once('.')?;
+    (!stem.is_empty() && !ext.is_empty()).then_some(ext)
+}
+
+fn ext_ok(name: &str, exts: &[String]) -> bool {
+    let Some(ext) = extension(name) else {
         return false;
     };
-    exts.iter()
-        .any(|e| e.len() == ext.chars().count() && ext.chars().map(fold).eq(e.iter().copied()))
+    if ext.is_ascii() {
+        exts.iter().any(|e| ext.eq_ignore_ascii_case(e))
+    } else {
+        let folded = ext.chars().map(fold).collect::<String>();
+        exts.binary_search(&folded).is_ok()
+    }
 }
 
 /// Simple case folding; a char whose lowercase is several chars stays as is.
@@ -804,12 +915,6 @@ fn token_score(name: &Name, t: &Token) -> Option<i32> {
     }
 }
 
-/// Exclusions match exactly (`!x` is always exact), so a stray letter
-/// cannot hide a whole folder.
-fn token_matches(name: &Name, t: &Token) -> bool {
-    token_score(name, t).is_some()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -862,11 +967,8 @@ mod tests {
     }
 
     fn names(nodes: &[ScanNode], q: &str, scope: usize) -> Vec<String> {
-        let tree = std::sync::Arc::new(nodes.to_vec());
         let mut cache = NameMasks::default();
-        let mut hits = Query::parse(q)
-            .unwrap()
-            .search(nodes, cache.update(&tree, 0), scope);
+        let mut hits = Query::parse(q).unwrap().search(nodes, &mut cache, scope);
         hits.sort_by_key(|h| (std::cmp::Reverse(h.score), h.id));
         hits.into_iter().map(|h| nodes[h.id].name.clone()).collect()
     }
@@ -1014,6 +1116,97 @@ mod tests {
     }
 
     #[test]
+    fn extension_lists_offer_alternatives_but_separate_filters_intersect() {
+        let nodes = fixture();
+        for query in [
+            "type:doc ext:pdf",
+            "ext:.PDF type:doc",
+            "ext:jpg,pdf ext:txt,pdf",
+        ] {
+            assert_eq!(names(&nodes, query, 0), ["Übersicht.pdf"], "{query}");
+        }
+        for query in [
+            "ext:rs ext:txt",
+            "type:image type:doc",
+            "type:audio ext:mp4 ext:pdf",
+        ] {
+            assert!(names(&nodes, query, 0).is_empty(), "{query}");
+        }
+        assert_eq!(
+            names(&nodes, "type:doc,video ext:mp4,txt", 0),
+            ["holiday main cut.mp4", "notes.txt"]
+        );
+        let nodes = tree(&[
+            (None, "root", true, 0),
+            (Some(0), ".jpg", false, 1),
+            (Some(0), ".photo.JPG", false, 1),
+            (Some(0), "test.ÉTÉ", false, 1),
+        ]);
+        assert_eq!(names(&nodes, "type:image", 0), [".photo.JPG"]);
+        assert_eq!(names(&nodes, "ext:été", 0), ["test.ÉTÉ"]);
+    }
+
+    #[test]
+    fn single_word_and_attribute_shortcuts_preserve_ranking_and_scope() {
+        let nodes = fixture();
+        let mut masks = NameMasks::default();
+        for filter in [
+            "main",
+            "main ext:rs",
+            "^Pro",
+            "übersciht",
+            ".rs$",
+            "kind:file",
+            "size:>0",
+            "",
+        ] {
+            let mut run = |s: &str| Query::parse(s).unwrap().search(&nodes, &mut masks, 0);
+            // An exclusion requires the full tree walk. Nothing in this
+            // fixture contains the excluded word.
+            assert_eq!(run(filter), run(&format!("{filter} !absent")), "{filter}");
+        }
+        assert_eq!(
+            names(&nodes, "!projects", 0),
+            ["Videos", "holiday main cut.mp4", "notes.txt", "main.rs"]
+        );
+    }
+
+    #[test]
+    fn map_filters_cover_nested_results_exactly_once_and_respect_scope() {
+        let nodes = tree(&[
+            (None, "root", true, 120),
+            (Some(0), "match", true, 100),
+            (Some(1), "inner", true, 100),
+            (Some(0), "elsewhere", true, 20),
+            (Some(2), "match.txt", false, 100),
+            (Some(3), "match.txt", false, 20),
+        ]);
+        let mut masks = NameMasks::default();
+        let files = Query::parse("kind:file").unwrap();
+        assert_eq!(files.map_entries(&nodes, &mut masks, 0), [4, 5]);
+        assert_eq!(files.map_entries(&nodes, &mut masks, 1), [4]);
+        assert!(masks.masks.is_empty(), "a kind filter needs no name index");
+        let query = Query::parse("match").unwrap();
+        assert_eq!(query.map_entries(&nodes, &mut masks, 0), [1, 5]);
+        assert_eq!(query.map_entries(&nodes, &mut masks, 1), [4]);
+    }
+
+    #[test]
+    fn byte_limits_keep_integer_precision_and_refuse_overflow() {
+        assert_eq!(parse_size("9007199254740993"), Ok(9_007_199_254_740_993));
+        assert_eq!(parse_size("18446744073709551615"), Ok(u64::MAX));
+        assert_eq!(parse_size("18446744073709551616"), Err(()));
+        assert_eq!(parse_size("16777216tib"), Err(()));
+        assert_eq!(range(">18446744073709551615"), Err(()));
+        assert_eq!(parse_size("0.49999999999999999999"), Ok(0));
+        assert_eq!(parse_size("1.0005kb"), Ok(1001));
+        assert_eq!(parse_size(".5m"), Ok(524288));
+        for invalid in [".", "", "1..2", "1.2,3", "1.0.5g", "gb"] {
+            assert!(parse_size(invalid).is_err(), "{invalid}");
+        }
+    }
+
+    #[test]
     fn typos_are_forgiven_after_underscores_and_hyphens_too() {
         for name in ["2024 report.docx", "2024_report.docx", "2024-report.docx"] {
             assert!(score(name, "reprot").is_some(), "{name}");
@@ -1035,12 +1228,11 @@ mod tests {
             (Some(1), "main.rs", false, 2_000),
             (Some(0), "main.rs", false, 50),
         ]);
-        let masks = NameMasks::default()
-            .update(&std::sync::Arc::new(nodes.clone()), 0)
-            .to_vec();
-        let hits = Query::parse("/scan/Projects/main")
-            .unwrap()
-            .search(&nodes, &masks, 0);
+        let hits = Query::parse("/scan/Projects/main").unwrap().search(
+            &nodes,
+            &mut NameMasks::default(),
+            0,
+        );
         assert_eq!(hits.iter().map(|h| h.id).collect::<Vec<_>>(), [2]);
     }
 
@@ -1093,13 +1285,12 @@ mod tests {
         let nodes = std::sync::Arc::new(export.nodes);
         let started = Instant::now();
         let mut cache = NameMasks::default();
-        cache.update(&nodes, 1);
+        cache.update(&nodes);
         println!(
             "{} entries; name masks built once in {:?}",
             nodes.len(),
             started.elapsed()
         );
-        let masks = cache.update(&nodes, 1);
         println!(
             "| Query | Results | p50 | p95 |
 | --- | ---: | ---: | ---: |"
@@ -1119,7 +1310,7 @@ mod tests {
             for _ in 0..30 {
                 let t = Instant::now();
                 let query = Query::parse(q).unwrap();
-                let mut hits = query.search(&nodes, masks, 0);
+                let mut hits = query.search(&nodes, &mut cache, 0);
                 hits.sort_unstable_by_key(|h| std::cmp::Reverse(h.score));
                 times.push(t.elapsed());
                 results = hits.len();

@@ -1050,6 +1050,14 @@ impl App {
                 ),
                 ("Tab / Shift + Tab", "Move focus"),
                 ("Enter / Space", "Activate focused control"),
+                (
+                    if cfg!(target_os = "macos") {
+                        "⌘ F"
+                    } else {
+                        "Ctrl + F"
+                    },
+                    "Search scan results",
+                ),
                 ("F5", "Rescan current path"),
                 ("Escape", "Cancel current scan or comparison"),
                 ("Alt + Up", "Go to parent scan folder"),
@@ -1513,6 +1521,7 @@ impl eframe::App for App {
         ctx.request_repaint_after(if live_view && !self.state.settings.reduce_motion {
             Duration::from_millis(33)
         } else if self.state.scan.is_some()
+            || self.state.loading_table()
             || self.state.duplicates_running()
             || self
                 .state
