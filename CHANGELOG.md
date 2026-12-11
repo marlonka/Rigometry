@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.6.0
+## 0.6.1
 
 - Press **Ctrl+F** on Windows or **⌘F** on a Mac to select the current Storage search. Use **×** to clear it. Results show the match count and the folders of nested files so you can tell identical names apart.
 - After a scan of 50,000 entries or more, searches and sorting in the results table and **Largest files** run in the background. Typing again or starting a new scan discards outdated results.
@@ -8,6 +8,7 @@
 - Combined filters now narrow results correctly. For example, `type:video ext:mp4` finds only MP4 files. Large byte limits keep their precision, and values beyond the supported range are rejected.
 - Duplicate reports now give the standard BLAKE3 content hash for files up to 32 KiB. Earlier versions included the file length in those hashes. Run the comparison again if you need to verify an older report. Cancelling during grouping also stops work sooner.
 - Scans with locked or inaccessible entries now show **Partial** in the window, consistent with the exported status.
+- Duplicate reports count excluded links and cloud placeholders as skipped. A file whose size could not be measured makes the comparison partial.
 
 ## 0.5.0
 

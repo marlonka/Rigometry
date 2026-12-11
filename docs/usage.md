@@ -110,7 +110,7 @@ After a scan, open **Duplicates** on the Storage page, choose the **Smallest fil
 - **Contents means the file's data.** Windows download markers and other named streams, and resource forks on a Mac, are not compared.
 - **Changed files are left out.** A file that changed, moved or became a link since the scan, or while it was read, is not reported and is counted under **Comparison details**. So are files that could not be read.
 - **Cloud files stay in the cloud.** Files stored only in OneDrive or iCloud are skipped and never downloaded. On a Mac, comparing does not change files' access times.
-- **Export the result** as CSV or JSON to see each copy's path, size, BLAKE3 hash and modification time. For files up to 32 KiB, reports from versions before 0.6.0 hashed the length along with the contents. Repeat the comparison to get a hash you can check with a standard BLAKE3 tool.
+- **Export the result** as CSV or JSON to see each copy's path, size, BLAKE3 hash and modification time. For files up to 32 KiB, reports from 0.5.0 and earlier hashed the length along with the contents. Repeat the comparison to get a hash you can check with a standard BLAKE3 tool.
 
 Rigometry reads one file at a time on hard disks and several at once on SSDs. Reading is limited by the drive: expect roughly the drive's sequential speed for the files that need a full read. Windows may update the last-access time of files it reads where that feature is enabled. On ReFS volumes, such as Dev Drives, copies can already share blocks, so deleting one may free less than shown.
 

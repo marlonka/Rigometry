@@ -20,7 +20,7 @@ Ryzen 7 9800X3D, Lexar NM790 4 TB NVMe, `C:\` with 3.2 million files and folders
 | --- | --- |
 | Scan the whole drive, as administrator | **2.8–3.6 s** |
 | Scan the same drive, standard account | **9–12 s** |
-| Search all 3.2 million entries (before 0.6.0) | p50 22–121 ms |
+| Search all 3.2 million entries (before 0.6.1) | p50 22–121 ms |
 | Memory for 3 million entries | about 1 GB |
 
 As administrator, Rigometry reads the NTFS master file table directly. Without administrator rights, it reads whole folder listings on several threads; that is faster than `robocopy` and used to take 8 minutes. Neither opens a file. [Method, accuracy, comparison with robocopy and how to measure it yourself](docs/benchmarks.md)
