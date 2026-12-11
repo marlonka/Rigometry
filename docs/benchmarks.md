@@ -47,7 +47,7 @@ Whole folders match exactly where both methods can read everything: `Games` 31.7
 
 ## Search
 
-Each query, as typed into the Storage search, ran 30 times over the scan above, all 3.2 million entries. The times include parsing, matching and ranking.
+These measurements predate 0.6.0. Each query ran 30 times over all 3.2 million entries of the scan above. The times include parsing, matching and ranking by score. Window rendering and sorting equally ranked names are outside this benchmark.
 
 | Query | Results | p50 | p95 |
 | --- | ---: | ---: | ---: |
@@ -59,7 +59,7 @@ Each query, as typed into the Storage search, ran 30 times over the scan above, 
 | `readme !node_modules` | 46,644 | 102 ms | 108 ms |
 | `path:\steamapps\ ext:pak` | 554 | 121 ms | 132 ms |
 
-Search runs on the scan in memory, so it needs no index and finds entries while a scan is still running. The first query after a scan also computes each name's character mask, once: 67 ms here.
+Search uses the scan in memory and finds entries while a scan is still running. Building a mask for each name took 67 ms here. Since 0.6.0 only queries with name terms need the masks. After a scan of 50,000 entries or more, the results table is prepared in the background.
 
 ## Memory
 

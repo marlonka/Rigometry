@@ -34,6 +34,7 @@ Downloads use the system's `curl`, which Windows 10 and later and macOS include,
 | Action | Shortcut |
 | --- | --- |
 | Overview, CPU & Memory, GPU, Storage | `Ctrl+1` through `Ctrl+4` |
+| Focus Storage search and select the current query | `Ctrl+F` on Windows or `⌘F` on macOS |
 | Rescan the current storage path | `F5` |
 | Cancel a storage scan or duplicate search | `Esc` (after leaving a text field or menu) |
 | Parent storage folder | `Alt+Up` |
@@ -69,7 +70,9 @@ Scans read folder listings and open no file, so files Windows keeps open exclusi
 
 Right-click any row or map tile to show it in Explorer (Finder on a Mac), copy its path or open a folder; the folder button at the end of each row also shows the entry there.
 
-The size map shows the entries of the current folder, each tile's area proportional to its size on disk. Folders are gray; files are colored by what they hold, judged by their extension the same way as the `type:` search filter: media, documents, code, archives and disk images, programs, and other files. The legend lists only the kinds present.
+The size map shows the entries of the current folder. Each tile's area is proportional to its size on disk. Folders are gray. File colors group extensions into media, documents, code, archives and disk images, programs, and other files. The legend lists only the kinds present.
+
+Open **Map** to see search matches across subfolders. A matching folder gets one tile for its full size. Files inside it already contribute to that tile, so they do not get separate tiles. Entries with zero bytes on disk have no area. Clear the search to return to the current folder.
 
 `≥` marks a known lower bound. Cancellation, inaccessible entries or a metadata limit can leave totals incomplete. Expand scan accounting to inspect exclusions and errors.
 
@@ -77,7 +80,7 @@ Without administrator rights, Windows refuses access to some system folders, suc
 
 ## Storage search
 
-The **Search** field on the Storage page searches every entry below the current folder, including entries that are still arriving during a scan. Results are ranked by relevance until you choose a column; clearing the field returns to the hierarchy and the previous sort.
+The **Search** field on the Storage page searches every entry below the current folder, including entries still arriving during a scan. Press **Ctrl+F** on Windows or **⌘F** on macOS to replace the current search. Nested results include their folder. Results are ranked by relevance until you choose a column. **×** clears the field and restores the previous sort unless you chose a new one.
 
 - **Words match names, in any order.** `inv 2025` finds `Invoice_2025.pdf`. Matches at word starts, whole names and names without the extension rank first.
 - **Typos are forgiven.** Words of five or more letters tolerate one wrong, missing, extra or swapped letter (`reprot` finds `report.docx`). Digits are never treated as typos.
@@ -94,7 +97,7 @@ The **Search** field on the Storage page searches every entry below the current 
 
 Size suffixes follow [the units above](#units-and-accounting): `k`, `m`, `g`, `t` and `kib`…`tib` are binary, as shown in the table; `kb`, `mb`, `gb`, `tb` are decimal. `size:` on a folder uses its total size on disk, so `kind:dir size:>10g` finds large folders. An invalid filter value is reported below the field.
 
-Search runs on the scan already in memory: it never reads the disk, so it only finds what the current scan includes. Repeated filters narrow each other: `size:>1g size:<4g` finds sizes between the two. On a Mac, a pasted absolute path such as `/Users/me/Projects` works like `path:`. Scoring and query syntax are adapted from [FSearch](https://github.com/noahdunnagan/fsearch) (MIT).
+Search uses the scan already in memory. A comma offers alternatives within a filter, so `ext:mp4,mkv` finds either extension. Separate filters must all match. For example, `type:video ext:mp4` selects only MP4 files and `size:>1g size:<4g` selects sizes between the two limits. A leading dot alone does not give a hidden file an extension. On a Mac, a pasted absolute path such as `/Users/me/Projects` works like `path:`. Scoring and query syntax are adapted from [FSearch](https://github.com/noahdunnagan/fsearch) (MIT).
 
 ## Duplicate files
 
@@ -107,7 +110,7 @@ After a scan, open **Duplicates** on the Storage page, choose the **Smallest fil
 - **Contents means the file's data.** Windows download markers and other named streams, and resource forks on a Mac, are not compared.
 - **Changed files are left out.** A file that changed, moved or became a link since the scan, or while it was read, is not reported and is counted under **Comparison details**. So are files that could not be read.
 - **Cloud files stay in the cloud.** Files stored only in OneDrive or iCloud are skipped and never downloaded. On a Mac, comparing does not change files' access times.
-- **Export the result** as CSV or JSON: each copy with its path, size, BLAKE3 hash and modification time.
+- **Export the result** as CSV or JSON to see each copy's path, size, BLAKE3 hash and modification time. For files up to 32 KiB, reports from versions before 0.6.0 hashed the length along with the contents. Repeat the comparison to get a hash you can check with a standard BLAKE3 tool.
 
 Rigometry reads one file at a time on hard disks and several at once on SSDs. Reading is limited by the drive: expect roughly the drive's sequential speed for the files that need a full read. Windows may update the last-access time of files it reads where that feature is enabled. On ReFS volumes, such as Dev Drives, copies can already share blocks, so deleting one may free less than shown.
 

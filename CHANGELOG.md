@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.6.0
+
+- Press **Ctrl+F** on Windows or **⌘F** on a Mac to select the current Storage search. Use **×** to clear it. Results show the match count and the folders of nested files so you can tell identical names apart.
+- After a scan of 50,000 entries or more, searches and sorting in the results table and **Largest files** run in the background. Typing again or starting a new scan discards outdated results.
+- **Map** follows the search. A matching folder includes its contents once, even when individual files also match.
+- Combined filters now narrow results correctly. For example, `type:video ext:mp4` finds only MP4 files. Large byte limits keep their precision, and values beyond the supported range are rejected.
+- Duplicate reports now give the standard BLAKE3 content hash for files up to 32 KiB. Earlier versions included the file length in those hashes. Run the comparison again if you need to verify an older report. Cancelling during grouping also stops work sooner.
+- Scans with locked or inaccessible entries now show **Partial** in the window, consistent with the exported status.
+
 ## 0.5.0
 
 - **Redesigned interface:** the bundled Inter typeface with regular, medium and semibold weights replaces the thin default font, and numbers use its tabular figures instead of a monospace font, so live readings keep their width. Dark and light themes have new neutral color roles, a rounded content area, cards with hairline borders, segmented view switches and on/off switches. Windows and macOS look the same.
