@@ -137,7 +137,11 @@ impl DuplicateSummary {
     pub fn status(&self) -> &'static str {
         if self.cancelled {
             "cancelled_partial"
-        } else if self.errors > 0 || self.changed > 0 || self.scan_incomplete {
+        } else if self.errors > 0
+            || self.changed > 0
+            || self.unknown_size > 0
+            || self.scan_incomplete
+        {
             "partial"
         } else {
             "complete"
@@ -272,8 +276,6 @@ impl From<io::Error> for Failure {
 /// Jobs for one stage of reads: candidate index and, for full reads, the group.
 type Job = (usize, usize);
 type Hashed = Result<(Known, [u8; 32]), Failure>;
-/// One read of a candidate at `path`, given what an earlier read established.
-type Work = fn(&Path, &Candidate, Option<&Known>, &mut [u8], &AtomicU64, &AtomicBool) -> Hashed;
 
 struct Finder<'a> {
     nodes: &'a [ScanNode],
@@ -293,6 +295,9 @@ impl Finder<'_> {
 
     fn run(&mut self, root: usize) {
         let started = Instant::now();
+        if self.cancelled() {
+            return self.finish(started);
+        }
         let (medium, sharing) = platform::volume(&node_path(self.nodes, root));
         self.summary.medium = medium.label().into();
         if self.summary.scan_incomplete {
@@ -306,6 +311,9 @@ impl Finder<'_> {
         }
         let (sample_threads, content_threads) = medium.threads();
         let candidates = self.collect(root);
+        if candidates.is_empty() || self.cancelled() {
+            return self.finish(started);
+        }
         let mut jobs: Vec<Job> = (0..candidates.len()).map(|i| (i, 0)).collect();
         if medium == Medium::Rotational {
             // Scan order approximates disk order, which a single head favors.
@@ -319,7 +327,6 @@ impl Finder<'_> {
             &candidates,
             &[],
             sample_threads,
-            sample,
             |finder, (index, _), outcome| {
                 if let Some((file, hash)) = finder.accept(candidates[index].id, outcome) {
                     known[index] = Some(file);
@@ -327,15 +334,21 @@ impl Finder<'_> {
                 }
             },
         );
+        drop(jobs);
         if self.cancelled() {
             return self.finish(started);
         }
-        // Split each size by sample, which includes the compared length;
-        // files up to 32 KiB are now fully compared.
+        // Files up to 32 KiB are now fully compared.
         let mut full: Vec<Vec<usize>> = Vec::new();
         for range in size_groups(&candidates) {
+            if self.cancelled() {
+                return self.finish(started);
+            }
             let members = self.distinct_files(&known, range);
             for group in split(&members, |&i| hashes[i]) {
+                if self.cancelled() {
+                    return self.finish(started);
+                }
                 let first = known[group[0]].expect("read");
                 if first.stamp.size <= 2 * SAMPLE {
                     let hash = hashes[group[0]].expect("hashed");
@@ -344,6 +357,9 @@ impl Finder<'_> {
                     full.push(group);
                 }
             }
+        }
+        if full.is_empty() {
+            return self.finish(started);
         }
         let jobs: Vec<Job> = full
             .iter()
@@ -358,7 +374,6 @@ impl Finder<'_> {
             &candidates,
             &known,
             content_threads,
-            contents,
             |finder, (index, group), outcome| {
                 if let Some((_, hash)) = finder.accept(candidates[index].id, outcome) {
                     hashes[index] = Some(hash);
@@ -383,6 +398,9 @@ impl Finder<'_> {
         let mut files = Vec::new();
         let mut stack = vec![root];
         while let Some(id) = stack.pop() {
+            if self.cancelled() {
+                return Vec::new();
+            }
             let Some(node) = self.nodes.get(id) else {
                 continue;
             };
@@ -422,11 +440,9 @@ impl Finder<'_> {
         self.summary.files = files.len() as u64;
         files.sort_unstable_by_key(|c| (std::cmp::Reverse(c.size), c.id));
         // Only files with company are kept: memory follows candidates, not files.
-        let shared: Vec<Candidate> = size_groups(&files)
-            .into_iter()
+        size_groups(&files)
             .flat_map(|range| files[range].iter().copied())
-            .collect();
-        shared
+            .collect()
     }
 
     /// Records a read's outcome; returns what it established when it succeeded.
@@ -504,17 +520,21 @@ impl Finder<'_> {
         // The oldest copy is most likely the original.
         copies.sort_by_key(|c| (c.modified_ms.is_none(), c.modified_ms, c.id));
         // Keeping the copy whose deletion frees least frees the most.
-        let total: u64 = copies.iter().map(|c| c.freeable).sum();
-        let least = copies.iter().map(|c| c.freeable).min().unwrap_or(0);
+        let keep = copies
+            .iter()
+            .min_by_key(|c| c.freeable)
+            .expect("two or more copies")
+            .id;
+        let reclaimable = copies
+            .iter()
+            .filter(|c| c.id != keep)
+            .fold(0_u64, |total, c| total.saturating_add(c.freeable));
         let group = DuplicateGroup {
             size: known[members[0]].expect("read").stamp.size,
             blake3: blake3::Hash::from_bytes(hash).to_hex().to_string(),
-            reclaimable: total - least,
+            reclaimable,
             copies,
         };
-        self.summary.groups += 1;
-        self.summary.duplicates += group.copies.len() as u64 - 1;
-        self.summary.reclaimable = self.summary.reclaimable.saturating_add(group.reclaimable);
         self.pending.push(group);
         if self.pending.len() >= BATCH_GROUPS
             || self.last_flush.elapsed() > Duration::from_millis(100)
@@ -534,6 +554,13 @@ impl Finder<'_> {
                 return;
             }
             std::thread::sleep(Duration::from_millis(10));
+        }
+        // A cancelled search with a full queue omits the pending batch.
+        // Only count groups the receiver can display and export.
+        for group in &self.pending {
+            self.summary.groups += 1;
+            self.summary.duplicates += group.copies.len() as u64 - 1;
+            self.summary.reclaimable = self.summary.reclaimable.saturating_add(group.reclaimable);
         }
         let groups = std::mem::take(&mut self.pending);
         if self
@@ -582,7 +609,6 @@ impl Finder<'_> {
     /// Reads `jobs` on `threads` threads and hands each outcome to `each` on
     /// this thread, in completion order, reporting progress meanwhile.
     /// `previous` holds what an earlier stage established, by candidate.
-    #[allow(clippy::too_many_arguments)]
     fn stage<E>(
         &mut self,
         stage: Stage,
@@ -590,7 +616,6 @@ impl Finder<'_> {
         candidates: &[Candidate],
         previous: &[Option<Known>],
         threads: usize,
-        work: Work,
         mut each: E,
     ) where
         E: FnMut(&mut Self, Job, Hashed),
@@ -611,8 +636,13 @@ impl Finder<'_> {
         let cancel = self.cancel.clone();
         let read = |&(index, _): &Job, buffer: &mut [u8]| {
             let candidate = &candidates[index];
-            let before = previous.get(index).and_then(Option::as_ref);
-            work(
+            let before = match stage {
+                Stage::Sampling => None,
+                Stage::Contents => {
+                    Some(previous[index].as_ref().expect("sampled before full read"))
+                }
+            };
+            hash_file(
                 &node_path(nodes, candidate.id),
                 candidate,
                 before,
@@ -621,6 +651,10 @@ impl Finder<'_> {
                 &cancel,
             )
         };
+        let buffer_size = match stage {
+            Stage::Sampling => (2 * SAMPLE) as usize,
+            Stage::Contents => CHUNK,
+        };
         let mut files_done = 0;
         std::thread::scope(|scope| {
             // Created inside the scope: if handling a result panics, dropping
@@ -628,7 +662,7 @@ impl Finder<'_> {
             let (results, received) = bounded(threads.max(1) * 4);
             let reader = |results: Sender<_>| {
                 platform::prepare_reader_thread();
-                let mut buffer = vec![0; CHUNK];
+                let mut buffer = vec![0; buffer_size];
                 while !cancel.load(Ordering::Relaxed) {
                     let Some(&job) = jobs.get(next.fetch_add(1, Ordering::Relaxed)) else {
                         break;
@@ -652,7 +686,7 @@ impl Finder<'_> {
             if spawned == 0 {
                 // No thread could start: read on this one, with the same policy.
                 platform::prepare_reader_thread();
-                let mut buffer = vec![0; CHUNK];
+                let mut buffer = vec![0; buffer_size];
                 for job in jobs {
                     if self.cancelled() {
                         break;
@@ -692,18 +726,16 @@ impl Finder<'_> {
 }
 
 /// Ranges of candidates sharing one size, for sizes held by two or more.
-fn size_groups(candidates: &[Candidate]) -> Vec<std::ops::Range<usize>> {
-    let mut groups = Vec::new();
+fn size_groups(candidates: &[Candidate]) -> impl Iterator<Item = std::ops::Range<usize>> {
     let mut start = 0;
-    for end in 1..=candidates.len() {
-        if end == candidates.len() || candidates[end].size != candidates[start].size {
-            if end - start >= 2 {
-                groups.push(start..end);
-            }
-            start = end;
-        }
-    }
-    groups
+    candidates
+        .chunk_by(|a, b| a.size == b.size)
+        .map(move |chunk| {
+            let range = start..start + chunk.len();
+            start = range.end;
+            range
+        })
+        .filter(|range| range.len() >= 2)
 }
 
 /// Members with equal keys, in groups of two or more; unread members drop out.
@@ -720,116 +752,54 @@ fn split(members: &[usize], key: impl Fn(&usize) -> Option<[u8; 32]>) -> Vec<Vec
         .collect()
 }
 
-/// Opens a candidate and checks it is still the file the scan listed, or,
-/// once read before, the very file read then.
-fn open(
+/// The first pass hashes either the entire file or a length-tagged sample.
+/// Only a full, unprefixed BLAKE3 hash can appear in the report.
+fn hash_file(
     path: &Path,
     candidate: &Candidate,
     before: Option<&Known>,
-    sequential: bool,
-) -> Result<Opened, Failure> {
-    let opened = platform::open(path, sequential)?;
-    let known = &opened.known;
-    if !platform::matches_scan(&opened.file, known.stamp.size, candidate.size) {
-        return Err(Failure::Changed);
-    }
-    if let Some(before) = before
-        && (before.stamp != known.stamp || before.identity != known.identity)
+    buffer: &mut [u8],
+    bytes: &AtomicU64,
+    cancel: &AtomicBool,
+) -> Hashed {
+    let Opened { mut file, known } = platform::open(path, before.is_some())?;
+    let size = known.stamp.size;
+    if !platform::matches_scan(&file, size, candidate.size)
+        || before.is_some_and(|earlier| {
+            earlier.stamp != known.stamp || earlier.identity != known.identity
+        })
     {
         return Err(Failure::Changed);
     }
-    Ok(opened)
-}
-
-/// Fails as changed if the file was modified while it was read.
-fn unchanged(opened: &Opened) -> Result<(), Failure> {
-    match platform::stamp(&opened.file)? {
-        stamp if stamp == opened.known.stamp => Ok(()),
-        _ => Err(Failure::Changed),
-    }
-}
-
-/// BLAKE3 of the compared length and the first and last 16 KiB, which is
-/// the whole file up to 32 KiB.
-fn sample(
-    path: &Path,
-    candidate: &Candidate,
-    _: Option<&Known>,
-    buffer: &mut [u8],
-    bytes: &AtomicU64,
-    cancel: &AtomicBool,
-) -> Hashed {
-    let mut opened = open(path, candidate, None, false)?;
-    let size = opened.known.stamp.size;
     let mut hasher = blake3::Hasher::new();
-    // Only equal lengths can match, even within one size the scan measured.
-    hasher.update(&size.to_le_bytes());
-    let file = &mut opened.file;
-    read_into(
-        file,
-        &mut hasher,
-        0,
-        size.min(SAMPLE),
-        buffer,
-        bytes,
-        cancel,
-    )?;
-    if size > SAMPLE {
-        let start = SAMPLE.max(size - SAMPLE);
-        read_into(
-            file,
-            &mut hasher,
-            start,
-            size - start,
-            buffer,
-            bytes,
-            cancel,
-        )?;
+    if before.is_none() && size > 2 * SAMPLE {
+        // A Mac scan includes resource forks, so equal scanned sizes can
+        // still describe data streams of different lengths.
+        hasher.update(&size.to_le_bytes());
+        read_into(&mut file, &mut hasher, SAMPLE, buffer, bytes, cancel)?;
+        file.seek(SeekFrom::Start(size - SAMPLE))?;
+        read_into(&mut file, &mut hasher, SAMPLE, buffer, bytes, cancel)?;
+    } else {
+        read_into(&mut file, &mut hasher, size, buffer, bytes, cancel)?;
+        if file.read(&mut buffer[..1])? != 0 {
+            return Err(Failure::Changed);
+        }
     }
-    unchanged(&opened)?;
-    Ok((opened.known, *hasher.finalize().as_bytes()))
-}
-
-/// BLAKE3 of the whole file, which must still be the one sampled.
-fn contents(
-    path: &Path,
-    candidate: &Candidate,
-    before: Option<&Known>,
-    buffer: &mut [u8],
-    bytes: &AtomicU64,
-    cancel: &AtomicBool,
-) -> Hashed {
-    let mut opened = open(path, candidate, before, true)?;
-    let size = opened.known.stamp.size;
-    let mut hasher = blake3::Hasher::new();
-    read_into(
-        &mut opened.file,
-        &mut hasher,
-        0,
-        size,
-        buffer,
-        bytes,
-        cancel,
-    )?;
-    // A file that grew while read has more than its size behind the last byte.
-    if opened.file.read(&mut buffer[..1])? != 0 {
+    if platform::stamp(&file)? != known.stamp {
         return Err(Failure::Changed);
     }
-    unchanged(&opened)?;
-    Ok((opened.known, *hasher.finalize().as_bytes()))
+    Ok((known, *hasher.finalize().as_bytes()))
 }
 
-/// Hashes exactly `length` bytes from `offset`; a shorter file has changed.
+/// Hashes exactly the requested number of bytes at the current position.
 fn read_into(
     file: &mut File,
     hasher: &mut blake3::Hasher,
-    offset: u64,
     length: u64,
     buffer: &mut [u8],
     bytes: &AtomicU64,
     cancel: &AtomicBool,
 ) -> Result<(), Failure> {
-    file.seek(SeekFrom::Start(offset))?;
     let mut left = length;
     while left > 0 {
         if cancel.load(Ordering::Relaxed) {
@@ -1390,7 +1360,7 @@ pub fn export_json(
         serde_json::to_writer_pretty(&mut writer, &Export {
             schema_version: 1,
             kind: "duplicates",
-            comparison: "Copies have equal size and BLAKE3 hash of their main data stream when read; each file was unchanged during its reads. Extra hard-link paths of one file are not copies. freeable: bytes on disk deleting that path frees (0 while other hard links remain; APFS excludes blocks shared with clones). reclaimable: freeable sum less the largest copy.",
+            comparison: "Copies have equal size and BLAKE3 hash of their main data stream when read; each file was unchanged during its reads. Extra hard-link paths of one file are not copies. freeable: bytes on disk deleting that path frees (0 while other hard links remain; APFS excludes blocks shared with clones). reclaimable: total freeable bytes if the copy that frees the least is kept.",
             status: summary.status(),
             summary,
             filter,

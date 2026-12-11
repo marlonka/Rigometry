@@ -119,6 +119,34 @@ fn copies_are_found_by_content_not_by_name_size_or_samples() {
 }
 
 #[test]
+fn exported_hashes_cover_only_file_bytes_on_both_sides_of_the_sample_limit() {
+    let fixture = tempfile::tempdir().unwrap();
+    let root = fixture.path().join("input");
+    let lengths = [1, 16_384, 16_385, 32_768, 32_769];
+    for len in lengths {
+        let data = bytes(41, len);
+        for dir in ["one", "two"] {
+            write(root.join(dir).join(len.to_string()), &data);
+        }
+    }
+    let nodes = scan(&root);
+    let (groups, summary) = run(&nodes, 1);
+    assert_eq!(groups.len(), lengths.len());
+    assert_eq!(
+        summary.bytes_read,
+        2 * (lengths.iter().sum::<usize>() as u64 + 32_768)
+    );
+    let report = fixture.path().join("copies.json");
+    export_json(&report, &nodes, &groups, &summary, None).unwrap();
+    let json: serde_json::Value = serde_json::from_slice(&fs::read(report).unwrap()).unwrap();
+    for group in json["groups"].as_array().unwrap() {
+        let path = group["copies"][0]["path"].as_str().unwrap();
+        let expected = blake3::hash(&fs::read(path).unwrap());
+        assert_eq!(group["blake3"], expected.to_hex().as_str(), "{path}");
+    }
+}
+
+#[test]
 fn minimum_size_limits_what_is_read() {
     let fixture = tempfile::tempdir().unwrap();
     let root = fixture.path();
@@ -134,7 +162,6 @@ fn minimum_size_limits_what_is_read() {
     assert_eq!(summary.compared, 2);
 }
 
-#[cfg(unix)]
 #[test]
 fn hard_links_are_one_file_and_free_nothing() {
     let fixture = tempfile::tempdir().unwrap();
