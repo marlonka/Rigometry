@@ -161,8 +161,7 @@ fn unreadable_roots_are_failures_but_partial_trees_are_not() {
         allocated: 0,
         files: 0,
         children: if id == 0 && is_dir { vec![1] } else { vec![] },
-        note: String::new(),
-        incomplete: false,
+        ..Default::default()
     };
     let failed = ScanSummary {
         errors: 1,
@@ -233,9 +232,7 @@ fn cancellation_cannot_block_on_full_progress_queue() {
                 logical: 1,
                 allocated: 1,
                 files: 1,
-                children: vec![],
-                note: String::new(),
-                incomplete: false,
+                ..Default::default()
             });
             if !worker.flush(true) {
                 break;
@@ -853,6 +850,7 @@ mod windows_tests {
         );
         let (nodes, summary) = collect_scan(fixture.path());
         assert_eq!(summary.skipped_reparse, 1);
+        assert!(nodes.iter().any(|n| n.name == "loop" && n.excluded));
         assert_eq!(nodes.len(), 3);
         assert_eq!(nodes.iter().map(|n| n.logical).sum::<u64>(), 5);
         let (escaped_nodes, escaped_summary) = collect_scan(&junction.join("kept.bin"));

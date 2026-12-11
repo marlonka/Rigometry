@@ -35,7 +35,7 @@ const HARD_LINK_ALIAS: &str =
 /// One scanned entry. Paths are not stored: at millions of entries they would
 /// be the largest part of the tree. `node_path` rebuilds them from names; the
 /// root's name is its full path.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct ScanNode {
     pub id: usize,
     pub parent: Option<usize>,
@@ -48,6 +48,10 @@ pub struct ScanNode {
     pub note: String,
     #[serde(default)]
     pub incomplete: bool,
+    /// Intentional exclusions also make the parent totals lower bounds.
+    /// Unlike `incomplete`, this flag belongs only to the excluded entry.
+    #[serde(skip)]
+    pub excluded: bool,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -475,12 +479,7 @@ impl Worker {
             parent,
             name,
             is_dir: false,
-            logical: 0,
-            allocated: 0,
-            files: 0,
-            children: Vec::new(),
-            note: String::new(),
-            incomplete: false,
+            ..Default::default()
         };
         let mut traverse = false;
         let mut refused = false;
@@ -539,6 +538,7 @@ impl Worker {
     }
 
     fn mark_skipped(&mut self, node: &mut ScanNode, skip: Skip) {
+        node.excluded = true;
         node.incomplete = true;
         match skip {
             Skip::Reparse => {

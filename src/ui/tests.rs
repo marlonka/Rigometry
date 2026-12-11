@@ -584,9 +584,7 @@ fn map_tiles_are_proportional_disjoint_and_omit_invisible_branches() {
             logical: allocated,
             allocated,
             files: 1,
-            children: vec![],
-            note: String::new(),
-            incomplete: false,
+            ..Default::default()
         })
         .collect();
     let area = Rect::from_min_size(pos2(11., 13.), vec2(200., 100.));

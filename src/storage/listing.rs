@@ -189,12 +189,7 @@ fn add(
         parent: Some(parent),
         name: String::from_utf16_lossy(&entry.name),
         is_dir,
-        logical: 0,
-        allocated: 0,
-        files: 0,
-        children: Vec::new(),
-        note: String::new(),
-        incomplete: false,
+        ..Default::default()
     };
     let compact = entry.attributes & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0
         && entry.tag == IO_REPARSE_TAG_WOF

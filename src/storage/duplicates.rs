@@ -121,7 +121,8 @@ pub struct DuplicateSummary {
     /// Files that changed, disappeared or were replaced since the scan or
     /// between reads; none of them is reported.
     pub changed: u64,
-    /// Links, cloud placeholders and special files found when opening.
+    /// Links, cloud placeholders and other entries deliberately excluded
+    /// during the scan or when opening a candidate.
     pub skipped: u64,
     pub errors: u64,
     pub denied: u64,
@@ -404,6 +405,10 @@ impl Finder<'_> {
             let Some(node) = self.nodes.get(id) else {
                 continue;
             };
+            if node.excluded {
+                self.summary.skipped += 1;
+                continue;
+            }
             if node.is_dir {
                 stack.extend(node.children.iter().copied());
                 continue;

@@ -302,6 +302,26 @@ fn excluded_links_do_not_make_a_complete_comparison_partial() {
     let (groups, summary) = run(&nodes, 1);
     assert_eq!(names(&nodes, &groups), [vec!["one", "two"]]);
     assert_eq!(summary.status(), "complete", "{:?}", summary.notes);
+    assert_eq!((summary.skipped, summary.unknown_size), (1, 0));
+}
+
+#[test]
+fn excluded_entries_and_failed_measurements_are_counted_separately() {
+    let fixture = tempfile::tempdir().unwrap();
+    let root = fixture.path();
+    write(root.join("file"), b"abc");
+    let mut nodes = scan(root);
+    let entry = &mut Arc::make_mut(&mut nodes)[1];
+    entry.incomplete = true;
+    entry.excluded = true;
+    let (_, summary) = run(&nodes, 1);
+    assert_eq!(summary.status(), "complete");
+    assert_eq!((summary.skipped, summary.unknown_size), (1, 0));
+
+    Arc::make_mut(&mut nodes)[1].excluded = false;
+    let (_, summary) = run(&nodes, 1);
+    assert_eq!(summary.status(), "partial");
+    assert_eq!((summary.skipped, summary.unknown_size), (0, 1));
 }
 
 #[test]
@@ -311,12 +331,7 @@ fn only_errors_inside_a_folder_make_its_scan_partial() {
         parent,
         name: id.to_string(),
         is_dir: true,
-        logical: 0,
-        allocated: 0,
-        files: 0,
-        children: vec![],
-        note: String::new(),
-        incomplete: false,
+        ..Default::default()
     };
     // 0 ─┬─ 1 ── 3
     //    └─ 2

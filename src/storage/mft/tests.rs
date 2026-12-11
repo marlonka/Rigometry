@@ -364,12 +364,7 @@ fn scan(disk: &Image) -> (Vec<ScanNode>, ScanSummary) {
         parent: None,
         name: "C:\\".into(),
         is_dir: true,
-        logical: 0,
-        allocated: 0,
-        files: 0,
-        children: Vec::new(),
-        note: String::new(),
-        incomplete: false,
+        ..Default::default()
     };
     worker.push(root, 0, Path::new("C:\\")).unwrap();
     walk(&table, 5, 0, Path::new("C:\\"), &mut worker);
@@ -443,10 +438,10 @@ fn synthetic_volume_yields_names_folders_and_exact_sizes() {
     assert_eq!(find("h1").allocated + find("h2").allocated, 2 * CLUSTER);
     assert_eq!(summary.hard_links, 1);
 
-    assert!(find("link").incomplete && find("link").is_dir);
+    assert!(find("link").incomplete && find("link").excluded && find("link").is_dir);
     assert_eq!(sizes("link"), (0, 0));
     assert_eq!(summary.skipped_reparse, 1);
-    assert!(find("cloud.docx").incomplete);
+    assert!(find("cloud.docx").incomplete && find("cloud.docx").excluded);
     assert_eq!(sizes("cloud.docx"), (0, 0));
     assert_eq!(summary.skipped_cloud, 1);
 

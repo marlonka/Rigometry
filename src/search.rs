@@ -958,9 +958,7 @@ mod tests {
                 logical,
                 allocated: logical,
                 files: (!is_dir) as u64,
-                children: vec![],
-                note: String::new(),
-                incomplete: false,
+                ..Default::default()
             });
         }
         nodes

@@ -1021,9 +1021,7 @@ mod tests {
             logical: 123,
             allocated: 128,
             files: 1,
-            children: vec![],
-            note: String::new(),
-            incomplete: false,
+            ..Default::default()
         }]);
         drop(sender);
         state.tick();
@@ -1094,9 +1092,7 @@ mod tests {
             logical,
             allocated: logical,
             files: if dir { 0 } else { 1 },
-            children: vec![],
-            note: String::new(),
-            incomplete: false,
+            ..Default::default()
         };
         let mut nodes = vec![];
         append_batch(
@@ -1122,9 +1118,7 @@ mod tests {
             logical,
             allocated,
             files,
-            children: vec![],
-            note: String::new(),
-            incomplete: false,
+            ..Default::default()
         };
         // Exercise each independently: logical sparse data, allocated streams,
         // and directory file counts must never wrap or appear exact on overflow.
@@ -1185,9 +1179,7 @@ mod tests {
             allocated: logical,
             files: if is_dir { 0 } else { 1 },
             name: id.to_string(),
-            children: vec![],
-            note: String::new(),
-            incomplete: false,
+            ..Default::default()
         };
         let mut nodes = vec![];
         append_batch(

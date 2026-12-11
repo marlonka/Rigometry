@@ -826,12 +826,7 @@ fn walk(table: &Table, root: u32, root_id: usize, at: &Path, worker: &mut Worker
                 parent: Some(id),
                 name: table.name(link).to_owned(),
                 is_dir,
-                logical: 0,
-                allocated: 0,
-                files: 0,
-                children: Vec::new(),
-                note: String::new(),
-                incomplete: false,
+                ..Default::default()
             };
             let mut attributes = info.attributes;
             if info.flags & WOF != 0 {
@@ -839,16 +834,7 @@ fn walk(table: &Table, root: u32, root_id: usize, at: &Path, worker: &mut Worker
             }
             let mut traverse = false;
             match exclusion(info, attributes) {
-                Some(Skip::Reparse) => {
-                    worker.summary.skipped_reparse += 1;
-                    node.incomplete = true;
-                    node.note = "Reparse point excluded; target not followed".into();
-                }
-                Some(Skip::Cloud) => {
-                    worker.summary.skipped_cloud += 1;
-                    node.incomplete = true;
-                    node.note = "Cloud/offline placeholder excluded; no hydration requested".into();
-                }
+                Some(skip) => worker.mark_skipped(&mut node, skip),
                 None => {
                     node.files = u64::from(!is_dir);
                     node.logical = info.logical;

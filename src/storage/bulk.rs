@@ -396,12 +396,7 @@ mod native {
             parent: Some(parent),
             name: String::from_utf8_lossy(&entry.name).into_owned(),
             is_dir,
-            logical: 0,
-            allocated: 0,
-            files: 0,
-            children: Vec::new(),
-            note: String::new(),
-            incomplete: false,
+            ..Default::default()
         };
         let mut traverse = false;
         if entry.error != 0 {
@@ -418,6 +413,7 @@ mod native {
             worker.mark_skipped(&mut node, Skip::Cloud);
         } else if is_dir && entry.mount {
             *mounts += 1;
+            node.excluded = true;
             node.incomplete = true;
             node.note = "Mount point of another volume; not entered".into();
         } else if is_dir {

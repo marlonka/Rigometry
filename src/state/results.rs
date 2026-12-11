@@ -283,8 +283,7 @@ mod tests {
                     } else {
                         vec![]
                     },
-                    note: String::new(),
-                    incomplete: false,
+                    ..Default::default()
                 })
                 .collect(),
         );
