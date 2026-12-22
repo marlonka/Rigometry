@@ -1,8 +1,9 @@
 # Changelog
 
-## 0.6.2
+## 0.6.3
 
 - Updated the interface, file dialogs and hardware libraries used by the Windows and macOS apps. The builds now use egui 0.38.1 and Rust 1.100.1.
+- Screenshot export waits for a rendered frame if the window is minimized during capture.
 
 ## 0.6.1
 

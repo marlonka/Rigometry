@@ -1346,15 +1346,18 @@ fn capture_succeeds_only_after_five_pngs_are_written() {
             failed.load(Ordering::Relaxed),
             "an incomplete capture must remain unsuccessful"
         );
-        let callback = harness.output().viewport_output[&ViewportId::ROOT]
-            .commands
-            .iter()
-            .find_map(|command| match command {
-                ViewportCommand::Screenshot(callback) => Some(callback.clone()),
-                _ => None,
-            })
-            .expect("capture sent a screenshot command");
-        callback.complete(Arc::new(ColorImage::filled([2, 2], Color32::WHITE)));
+        assert!(harness.output().shapes.iter().any(|shape| matches!(
+            &shape.shape,
+            Shape::Callback(callback) if callback.callback.is::<eframe::egui_glow::CallbackFn>()
+        )));
+        harness
+            .state()
+            .capture_pending
+            .as_ref()
+            .unwrap()
+            .sender
+            .try_send(ColorImage::filled([2, 2], Color32::WHITE))
+            .unwrap();
         harness.step();
         let deadline = Instant::now() + Duration::from_secs(10);
         while harness.state().capture_worker.is_some() && Instant::now() < deadline {
@@ -1398,11 +1401,9 @@ fn capture_reports_missing_hardware_and_missing_screenshot_pixels() {
     );
     assert!(failed.load(Ordering::Relaxed));
 
-    let (_sender, pixels) = mpsc::channel();
-    harness.state_mut().capture_pending = Some(PendingCapture {
-        path: directory.path().join("never-returned.png"),
-        pixels,
-    });
+    harness.state_mut().capture_pending = Some(PendingCapture::new(
+        directory.path().join("never-returned.png"),
+    ));
     harness.state_mut().capture_at = Instant::now() - CAPTURE_TIMEOUT - Duration::from_secs(1);
     harness.step();
     assert!(

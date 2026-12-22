@@ -30,19 +30,37 @@ const CAPTURE_TIMEOUT: Duration = Duration::from_secs(180);
 
 struct PendingCapture {
     path: PathBuf,
-    pixels: mpsc::Receiver<Arc<ColorImage>>,
+    sender: mpsc::SyncSender<ColorImage>,
+    pixels: mpsc::Receiver<ColorImage>,
 }
 
 impl PendingCapture {
-    fn request(ctx: &Context, path: PathBuf) -> Self {
-        let (sender, pixels) = mpsc::channel();
+    fn new(path: PathBuf) -> Self {
+        let (sender, pixels) = mpsc::sync_channel(1);
+        Self {
+            path,
+            sender,
+            pixels,
+        }
+    }
+
+    fn read_after_painting(&self, ctx: &Context) {
+        let sender = self.sender.clone();
         let repaint = ctx.clone();
-        ctx.request_screenshot(move |image| {
-            if sender.send(image).is_ok() {
-                repaint.request_repaint();
-            }
+        ctx.debug_painter().add(PaintCallback {
+            rect: ctx.viewport_rect(),
+            callback: Arc::new(eframe::egui_glow::CallbackFn::new(move |info, painter| {
+                // The window can be minimized between UI and rendering. Check
+                // the actual framebuffer dimensions before reading pixels.
+                if !info.screen_size_px.contains(&0)
+                    && sender
+                        .try_send(painter.read_screen_rgba(info.screen_size_px))
+                        .is_ok()
+                {
+                    repaint.request_repaint();
+                }
+            })),
         });
-        Self { path, pixels }
     }
 }
 /// Space between the window edge and the content canvas.
@@ -1482,7 +1500,7 @@ impl eframe::App for App {
                     "{:02}-{:?}.png",
                     self.capture_index, pages[self.capture_index]
                 ));
-                self.capture_pending = Some(PendingCapture::request(ctx, path));
+                self.capture_pending = Some(PendingCapture::new(path));
                 self.capture_at = Instant::now();
             }
         }
@@ -1490,13 +1508,13 @@ impl eframe::App for App {
             && let Ok(image) = pending.pixels.try_recv()
         {
             let path = self.capture_pending.take().unwrap().path;
-            let width = image.width() as u32;
-            let height = image.height() as u32;
-            let rgba: Vec<u8> = image.pixels().iter().flat_map(|p| p.to_array()).collect();
             let worker = std::thread::Builder::new()
                 .name("screenshot-export".into())
                 .spawn(move || {
                     use image::ImageEncoder;
+                    let width = image.width() as u32;
+                    let height = image.height() as u32;
+                    let rgba: Vec<u8> = image.pixels().iter().flat_map(|p| p.to_array()).collect();
                     let mut png = Vec::new();
                     image::codecs::png::PngEncoder::new(&mut png)
                         .write_image(&rgba, width, height, image::ExtendedColorType::Rgba8)
@@ -1600,6 +1618,9 @@ impl eframe::App for App {
                         });
                     });
             });
+        if let Some(pending) = &self.capture_pending {
+            pending.read_after_painting(ui.ctx());
+        }
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
