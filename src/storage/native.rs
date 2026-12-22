@@ -374,7 +374,7 @@ pub(super) fn read_entry(path: &Path, metadata: &fs::Metadata) -> EntryInfo {
             // Only query standard information when stream enumeration failed;
             // a successful stream response already includes the default stream.
             match query::<FILE_STANDARD_INFO>(handle.0, FileStandardInfo) {
-                Ok(info) if !info.Directory => {
+                Ok(info) if info.Directory == 0 => {
                     result.logical = info.EndOfFile.max(0) as u64;
                     result.allocated = info.AllocationSize.max(0) as u64;
                     if basic.dwFileAttributes

@@ -8,8 +8,8 @@ use crate::{
 };
 use eframe::egui::{
     self, Align, CollapsingHeader, Color32, CornerRadius, Frame, Galley, Id, Layout, Margin, Mesh,
-    Pos2, Rect, Response, RichText, Sense, Shape, Stroke, StrokeKind, TextWrapMode, Ui, WidgetInfo,
-    WidgetText, WidgetType, pos2, vec2,
+    Pos2, Rect, Response, RichText, Role, Sense, Shape, Stroke, StrokeKind, TextWrapMode, Ui,
+    WidgetInfo, WidgetText, pos2, vec2,
 };
 
 /// Space between page sections.
@@ -224,7 +224,7 @@ pub fn quiet_button(ui: &Ui, text: impl Into<String>) -> egui::Button<'static> {
 /// row would not fit.
 pub fn segmented<T: PartialEq + Copy>(
     ui: &mut Ui,
-    id: impl std::hash::Hash,
+    id: impl std::hash::Hash + std::fmt::Debug,
     current: T,
     options: &[(T, &str)],
 ) -> Option<T> {
@@ -247,15 +247,13 @@ pub fn segmented<T: PartialEq + Copy>(
         .map(|(_, _, galley)| galley.size().x + 28.)
         .collect();
     let total = widths.iter().sum::<f32>() + pad * 2.;
-    let id = Id::new(id);
+    let id = Id::unique(id);
     let mut chosen = None;
     let mut segment = |ui: &mut Ui, rect: Rect, index: usize, track: bool| {
         let (value, text, galley) = &labels[index];
         let selected = *value == current;
         let response = ui.interact(rect, id.with(index), Sense::click());
-        response.widget_info(|| {
-            WidgetInfo::selected(WidgetType::SelectableLabel, true, selected, text.clone())
-        });
+        response.widget_info(|| WidgetInfo::selected(Role::Button, true, selected, text.clone()));
         let radius = CornerRadius::same(if track { 7 } else { 8 });
         if selected {
             let fill = if ui.visuals().dark_mode {
@@ -367,9 +365,8 @@ fn switch(ui: &mut Ui, on: &mut bool, label: &str, column: Option<f32>) -> Respo
         *on = !*on;
         response.mark_changed();
     }
-    response.widget_info(|| {
-        WidgetInfo::selected(WidgetType::Checkbox, ui.is_enabled(), *on, galley.text())
-    });
+    response
+        .widget_info(|| WidgetInfo::selected(Role::CheckBox, ui.is_enabled(), *on, galley.text()));
     let t = ui.ctx().animate_bool_responsive(response.id, *on);
     let track_left = column.map_or(rect.left(), |column| rect.left() + column + 8.);
     let track = Rect::from_min_size(pos2(track_left, rect.center().y - 10.), vec2(36., 20.));
@@ -440,7 +437,7 @@ pub fn chevron(painter: &egui::Painter, center: Pos2, size: f32, angle: f32, str
 }
 
 /// A disclosure section whose header chevron rotates as it opens.
-pub fn folding(ui: &Ui, title: impl Into<WidgetText>) -> CollapsingHeader {
+pub fn folding(ui: &Ui, title: impl Into<WidgetText>) -> CollapsingHeader<'static> {
     let title = title.into();
     let id = title.text().to_owned();
     let width =
@@ -519,7 +516,7 @@ pub fn badge(ui: &mut Ui, text: &str, color: Color32) -> Response {
         .rect_filled(rect, 6, theme::mix(p.surface, color, 0.14));
     ui.painter()
         .galley(rect.center() - galley.size() / 2., galley, color);
-    response.widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, text));
+    response.widget_info(|| WidgetInfo::labeled(Role::Label, true, text));
     response
 }
 
@@ -551,7 +548,7 @@ pub fn numeric_value_in(
         galley,
         color,
     );
-    response.widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, text));
+    response.widget_info(|| WidgetInfo::labeled(Role::Label, true, text));
     if response.clicked() {
         ui.ctx().copy_text(text.into());
     }
@@ -686,9 +683,7 @@ impl MetricChart<'_> {
                     .map(|r| reading_text(ui, r))
                     .unwrap_or_else(|| tx(ui, "Unavailable"));
                 let accessible_label = format!("{}: {status}", tx(ui, label));
-                response.widget_info(|| {
-                    WidgetInfo::labeled(WidgetType::Label, true, &accessible_label)
-                });
+                response.widget_info(|| WidgetInfo::labeled(Role::Label, true, &accessible_label));
                 response.on_hover_text(
                     reading
                         .map(|r| format!("{status}\n{}\n{}", td(ui, &r.source), td(ui, &r.detail)))
@@ -711,8 +706,7 @@ impl MetricChart<'_> {
                     String::new()
                 }
             );
-            response
-                .widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, &accessible_label));
+            response.widget_info(|| WidgetInfo::labeled(Role::Label, true, &accessible_label));
             ui.add_space(10.);
             let (rect, response) =
                 ui.allocate_exact_size(vec2(ui.available_width(), plot_height), Sense::hover());
@@ -973,8 +967,7 @@ pub fn nav_item(
     let p: &Palette = palette(ui);
     let label = tx(ui, label);
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 36.), Sense::click());
-    response
-        .widget_info(|| WidgetInfo::selected(WidgetType::SelectableLabel, true, selected, &label));
+    response.widget_info(|| WidgetInfo::selected(Role::Button, true, selected, &label));
     if selected {
         ui.painter().rect_filled(rect, 8, p.selected);
     } else if response.hovered() {

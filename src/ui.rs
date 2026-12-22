@@ -18,6 +18,7 @@ use std::{
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
+        mpsc,
     },
     time::{Duration, Instant},
 };
@@ -26,6 +27,24 @@ use widgets::*;
 
 const CAPTURE_WARMUP: Duration = Duration::from_secs(120);
 const CAPTURE_TIMEOUT: Duration = Duration::from_secs(180);
+
+struct PendingCapture {
+    path: PathBuf,
+    pixels: mpsc::Receiver<Arc<ColorImage>>,
+}
+
+impl PendingCapture {
+    fn request(ctx: &Context, path: PathBuf) -> Self {
+        let (sender, pixels) = mpsc::channel();
+        let repaint = ctx.clone();
+        ctx.request_screenshot(move |image| {
+            if sender.send(image).is_ok() {
+                repaint.request_repaint();
+            }
+        });
+        Self { path, pixels }
+    }
+}
 /// Space between the window edge and the content canvas.
 const CANVAS_OUTSET: i8 = 8;
 /// Padding inside the canvas; the right side holds the page scrollbar.
@@ -44,7 +63,7 @@ pub struct App {
     capture_dir: Option<PathBuf>,
     capture_index: usize,
     capture_at: Instant,
-    capture_pending: Option<PathBuf>,
+    capture_pending: Option<PendingCapture>,
     capture_worker: Option<std::thread::JoinHandle<Result<(), String>>>,
     capture_failed: Arc<AtomicBool>,
     /// Laid-out size-map tiles: entry, rectangle and color index.
@@ -557,9 +576,7 @@ impl App {
                 "—".into()
             }
         });
-        response.widget_info(|| {
-            WidgetInfo::labeled(WidgetType::Label, true, format!("{name}: {value}"))
-        });
+        response.widget_info(|| WidgetInfo::labeled(Role::Label, true, format!("{name}: {value}")));
         let painter = ui.painter();
         let label = painter.layout_no_wrap(name, regular(12.), p.faint);
         let number = painter.layout_no_wrap(value, medium(12.5), p.text);
@@ -584,7 +601,7 @@ impl App {
                     target
                 } else {
                     ui.ctx()
-                        .animate_value_with_time(Id::new(("core", i)), target, 0.16)
+                        .animate_value_with_time(Id::unique(("core", i)), target, 0.16)
                 }
             }
             _ => 0.,
@@ -979,8 +996,7 @@ impl App {
                     let response =
                         ui.add_enabled(enabled, Button::new(text).min_size(vec2(32., 32.)));
                     let label = tx(ui, label);
-                    response
-                        .widget_info(|| WidgetInfo::labeled(WidgetType::Button, enabled, &label));
+                    response.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, &label));
                     response.on_hover_text(label).clicked()
                 };
                 if step(ui, "−", "Smaller interface", *scale > 0.86) {
@@ -1316,7 +1332,7 @@ impl App {
                     .add(quiet_button(ui, "×").min_size(vec2(26., 24.)))
                     .on_hover_text(tx(ui, "Dismiss"));
                 let label = tx(ui, "Dismiss");
-                close.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, &label));
+                close.widget_info(|| WidgetInfo::labeled(Role::Button, true, &label));
                 dismiss = close.clicked();
             }
             if self.state.task.is_some() {
@@ -1348,9 +1364,7 @@ impl eframe::App for App {
         if self.capture_dir.is_some() {
             // Capture the requested pages without hover tooltips or accidental input.
             // This filters only this app's input; it never moves the system pointer.
-            input
-                .events
-                .retain(|event| matches!(event, Event::Screenshot { .. }));
+            input.events.clear();
             input.events.push(Event::PointerGone);
         }
     }
@@ -1464,46 +1478,42 @@ impl eframe::App for App {
                     }
             {
                 self.state.settings.page = pages[self.capture_index];
-                self.capture_pending = Some(dir.join(format!(
+                let path = dir.join(format!(
                     "{:02}-{:?}.png",
                     self.capture_index, pages[self.capture_index]
-                )));
+                ));
+                self.capture_pending = Some(PendingCapture::request(ctx, path));
                 self.capture_at = Instant::now();
-                ctx.send_viewport_cmd(ViewportCommand::Screenshot(Default::default()));
             }
         }
-        for event in ctx.input(|i| i.events.clone()) {
-            if let Event::Screenshot { image, .. } = event
-                && let Some(path) = self.capture_pending.take()
-            {
-                let width = image.width() as u32;
-                let height = image.height() as u32;
-                let rgba: Vec<u8> = image.pixels.iter().flat_map(|p| p.to_array()).collect();
-                let worker = std::thread::Builder::new()
-                    .name("screenshot-export".into())
-                    .spawn(move || {
-                        use image::ImageEncoder;
-                        let mut png = Vec::new();
-                        image::codecs::png::PngEncoder::new(&mut png)
-                            .write_image(&rgba, width, height, image::ExtendedColorType::Rgba8)
-                            .map_err(|error| error.to_string())?;
-                        crate::storage::write_new_output(&path, &png)
-                    });
-                match worker {
-                    Ok(worker) => self.capture_worker = Some(worker),
-                    Err(error) => {
-                        self.fail_capture(
-                            ctx,
-                            format!("Could not start screenshot worker: {error}"),
-                        );
-                        return;
-                    }
+        if let Some(pending) = &self.capture_pending
+            && let Ok(image) = pending.pixels.try_recv()
+        {
+            let path = self.capture_pending.take().unwrap().path;
+            let width = image.width() as u32;
+            let height = image.height() as u32;
+            let rgba: Vec<u8> = image.pixels().iter().flat_map(|p| p.to_array()).collect();
+            let worker = std::thread::Builder::new()
+                .name("screenshot-export".into())
+                .spawn(move || {
+                    use image::ImageEncoder;
+                    let mut png = Vec::new();
+                    image::codecs::png::PngEncoder::new(&mut png)
+                        .write_image(&rgba, width, height, image::ExtendedColorType::Rgba8)
+                        .map_err(|error| error.to_string())?;
+                    crate::storage::write_new_output(&path, &png)
+                });
+            match worker {
+                Ok(worker) => self.capture_worker = Some(worker),
+                Err(error) => {
+                    self.fail_capture(ctx, format!("Could not start screenshot worker: {error}"));
+                    return;
                 }
-                self.capture_index += 1;
-                self.capture_at = Instant::now();
-                if self.capture_index >= 5 {
-                    self.state.settings.page = Page::Overview;
-                }
+            }
+            self.capture_index += 1;
+            self.capture_at = Instant::now();
+            if self.capture_index >= 5 {
+                self.state.settings.page = Page::Overview;
             }
         }
         if self.capture_dir.is_some()
@@ -1548,7 +1558,7 @@ impl eframe::App for App {
                 bottom: 14,
             }))
             .show_separator_line(false)
-            .show_inside(ui, |ui| self.sidebar(ui));
+            .show(ui, |ui| self.sidebar(ui));
         if self.state.notice.is_some()
             || self.state.task.is_some()
             || (self.state.scan.is_some() && self.state.settings.page != Page::Storage)
@@ -1562,7 +1572,7 @@ impl eframe::App for App {
                     top: 0,
                     bottom: 6,
                 }))
-                .show_inside(ui, |ui| self.status_bar(ui));
+                .show(ui, |ui| self.status_bar(ui));
         }
         CentralPanel::default()
             .frame(Frame::new().fill(p.window).inner_margin(Margin {
@@ -1571,7 +1581,7 @@ impl eframe::App for App {
                 top: CANVAS_OUTSET,
                 bottom: CANVAS_OUTSET,
             }))
-            .show_inside(ui, |ui| {
+            .show(ui, |ui| {
                 Frame::new()
                     .fill(p.canvas)
                     .stroke(Stroke::new(1.0_f32, p.border))
@@ -1608,8 +1618,8 @@ impl eframe::App for App {
 
 /// The page's one vertical scroll area. Its bar keeps its gutter at all
 /// times, so content never shifts; the handle is hidden while everything fits.
-fn page_scroll(ui: &mut Ui, id: impl std::hash::Hash, add: impl FnOnce(&mut Ui)) {
-    let id = Id::new(id);
+fn page_scroll(ui: &mut Ui, id: impl std::hash::Hash + std::fmt::Debug, add: impl FnOnce(&mut Ui)) {
+    let id = Id::unique(id);
     let fits_id = id.with("fits");
     let fits = ui.data(|d| d.get_temp::<bool>(fits_id)).unwrap_or(false);
     let content_style = ui.style().clone();
@@ -1719,7 +1729,7 @@ fn keycap(ui: &mut Ui, keys: &str, width: f32) {
             );
             ui.painter()
                 .galley(rect.center() - galley.size() / 2., galley, p.text);
-            response.widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, keys));
+            response.widget_info(|| WidgetInfo::labeled(Role::Label, true, keys));
         },
     );
 }
@@ -2065,7 +2075,7 @@ fn muted_line(ui: &mut Ui, text: &str, width: f32, color: Color32) -> Response {
         galley,
         color,
     );
-    response.widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, text));
+    response.widget_info(|| WidgetInfo::labeled(Role::Label, true, text));
     if cut {
         response.on_hover_text(text)
     } else {

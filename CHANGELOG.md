@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.2
+
+- Updated the interface, file dialogs and hardware libraries used by the Windows and macOS apps. The builds now use egui 0.38.1 and Rust 1.100.1.
+
 ## 0.6.1
 
 - Press **Ctrl+F** on Windows or **⌘F** on a Mac to select the current Storage search. Use **×** to clear it. Results show the match count and the folders of nested files so you can tell identical names apart.

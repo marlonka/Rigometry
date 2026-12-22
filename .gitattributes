@@ -3,7 +3,7 @@
 *.ico -text
 
 # Keep the upstream license notice byte-identical across Windows checkouts.
-docs/toolchain-notices/rust-1.99.0/COPYRIGHT-library.html -text -whitespace
+docs/toolchain-notices/rust-1.100.1/COPYRIGHT-library.html -text -whitespace
 # Original license text may contain upstream trailing spaces.
 docs/third-party-licenses.txt -whitespace
 *.ttf -text

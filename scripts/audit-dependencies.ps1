@@ -4,7 +4,7 @@ param(
     [Parameter(Mandatory)][string]$CargoAuditPath,
     [Parameter(Mandatory)][string]$DatabasePath,
     [Parameter(Mandatory)][ValidatePattern('^[0-9a-fA-F]{40}$')][string]$DatabaseRevision,
-    [ValidatePattern('^[0-9a-fA-F]{64}$')][string]$ExpectedToolSha256 = '0157f5ce1ce9fd4fb0a1f7c79af1229771d1f80b6c2613ddb0d9200a8ba73946',
+    [ValidatePattern('^[0-9a-fA-F]{64}$')][string]$ExpectedToolSha256 = 'da6176c4ff085a66c3c56053d373b9599f72dabad90fc8e318f0f054929cbb5a',
     [switch]$NoYanked
 )
 

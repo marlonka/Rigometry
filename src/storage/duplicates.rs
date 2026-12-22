@@ -1065,7 +1065,7 @@ mod platform {
         }
         .ok()?;
         let answered = std::mem::offset_of!(DEVICE_SEEK_PENALTY_DESCRIPTOR, IncursSeekPenalty) + 1;
-        (returned as usize >= answered).then_some(if descriptor.IncursSeekPenalty {
+        (returned as usize >= answered).then_some(if descriptor.IncursSeekPenalty != 0 {
             Medium::Rotational
         } else {
             Medium::SolidState

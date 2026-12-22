@@ -71,8 +71,8 @@ $required = @(
     'assets/README.md', 'assets/rigometry.svg', 'assets/rigometry.png', 'assets/rigometry.ico',
     'docs/README.md', 'docs/usage.md', 'docs/development.md', 'docs/architecture.md',
     'docs/design.md', 'docs/releasing.md', 'docs/dependency-notices.md', 'docs/third-party-licenses.txt',
-    'docs/toolchain-notices/rust-1.99.0/README.md',
-    'docs/toolchain-notices/rust-1.99.0/COPYRIGHT-library.html',
+    'docs/toolchain-notices/rust-1.100.1/README.md',
+    'docs/toolchain-notices/rust-1.100.1/COPYRIGHT-library.html',
     'docs/screenshots/overview.png', 'docs/screenshots/gpu.png',
     'docs/screenshots/storage.png', 'docs/screenshots/light-gpu.png'
 )

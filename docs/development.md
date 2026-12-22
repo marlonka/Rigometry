@@ -74,7 +74,7 @@ Inspect affected views in both themes, compact windows and enlarged scale. Scrol
 For dependency changes, update `Cargo.lock`, [the inventory](dependency-notices.md) and [original notice texts](third-party-licenses.txt). A compiler change also requires refreshing the standard-library notices.
 
 ```powershell
-cargo install cargo-audit --version 0.22.2 --locked
+cargo install cargo-audit --version 0.23.0 --locked
 cargo audit --deny warnings
 ```
 

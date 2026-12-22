@@ -79,6 +79,14 @@ fn d3d_clock(raw: u64, source: &str) -> Reading {
 }
 
 const CPU_TIMES_SOURCE: &str = "NtQuerySystemInformation / processor time deltas";
+
+pub(super) fn logical_processor_count() -> usize {
+    use ::windows::Win32::System::Threading::{ALL_PROCESSOR_GROUPS, GetActiveProcessorCount};
+
+    // SAFETY: this is a read-only query with no pointer arguments.
+    unsafe { GetActiveProcessorCount(ALL_PROCESSOR_GROUPS) as usize }
+}
+
 pub(super) struct CpuMonitor {
     count: usize,
     previous: Option<Vec<SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION>>,
@@ -89,6 +97,10 @@ impl CpuMonitor {
             count,
             previous: cpu_times(count).ok(),
         }
+    }
+
+    pub(super) fn frequency(&self) -> Reading {
+        cpu_frequency(self.count)
     }
     pub(super) fn sample(&mut self) -> (Reading, Vec<Reading>) {
         let missing = |detail: &str| {
@@ -255,7 +267,7 @@ fn checked_drive_capacity(total: u64, free: u64) -> Result<(u64, u64), String> {
     }
 }
 
-pub(super) fn cpu_frequency(count: usize) -> Reading {
+fn cpu_frequency(count: usize) -> Reading {
     let source = "CallNtPowerInformation / CurrentMhz";
     if count == 0 || count > 4096 {
         return Reading::missing(

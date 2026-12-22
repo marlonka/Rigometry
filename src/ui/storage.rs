@@ -54,7 +54,7 @@ impl App {
             .add_sized(
                 [path_width, 32.],
                 TextEdit::singleline(&mut self.state.settings.path)
-                    .id(Id::new("scan-path"))
+                    .id(Id::unique("scan-path"))
                     .hint_text(tx(ui, PATH_HINT))
                     .margin(vec2(10., 7.)),
             )
@@ -78,7 +78,7 @@ impl App {
             ],
             Button::new(if compact { "…" } else { &browse_label }),
         );
-        browse.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, &browse_label));
+        browse.widget_info(|| WidgetInfo::labeled(Role::Button, true, &browse_label));
         if browse.on_hover_text(&browse_label).clicked() {
             self.state.pick_folder();
         }
@@ -553,7 +553,7 @@ impl App {
             .add_sized(
                 [width, 32.],
                 TextEdit::singleline(&mut self.state.filter)
-                    .id(Id::new("scan-filter"))
+                    .id(Id::unique("scan-filter"))
                     .margin(vec2(10., 7.))
                     .hint_text(tx(ui, "Name, folder or ext:pdf size:>1g")),
             )
@@ -573,7 +573,7 @@ impl App {
         let clear = can_clear && {
             let label = tx(ui, "Clear search");
             let button = ui.add_sized([30., 32.], quiet_button(ui, "×"));
-            button.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, &label));
+            button.widget_info(|| WidgetInfo::labeled(Role::Button, true, &label));
             button.on_hover_text(label).clicked()
         };
         if clear {
@@ -1273,14 +1273,12 @@ impl App {
                 }
                 let response = ui.interact(
                     r,
-                    Id::new(("tile", self.state.scan_generation, id)),
+                    Id::unique(("tile", self.state.scan_generation, id)),
                     Sense::click(),
                 );
                 let size = node_size(ui, node, true);
                 let accessible_label = format!("{} {size}", node.name);
-                response.widget_info(|| {
-                    WidgetInfo::labeled(WidgetType::Button, true, &accessible_label)
-                });
+                response.widget_info(|| WidgetInfo::labeled(Role::Button, true, &accessible_label));
                 let fill = match (response.hovered(), dark) {
                     (true, true) => theme::mix(base, Color32::WHITE, 0.12),
                     (true, false) => theme::mix(base, Color32::BLACK, 0.07),
@@ -1509,7 +1507,7 @@ fn entry_menu(
     id: usize,
     action: &mut Option<EntryAction>,
 ) {
-    let target = Id::new("entry-menu-target");
+    let target = Id::unique("entry-menu-target");
     if response.secondary_clicked() || response.long_touched() {
         response.ctx.data_mut(|data| data.insert_temp(target, id));
     }
@@ -1540,7 +1538,7 @@ fn crumb(ui: &mut Ui, name: &str, current: bool) -> Response {
     let font = if current { medium(14.) } else { regular(14.) };
     let galley = ui.painter().layout_no_wrap(name.to_owned(), font, p.text);
     let (rect, response) = ui.allocate_exact_size(vec2(galley.size().x, 26.), Sense::click());
-    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, name));
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, name));
     let background = rect.expand2(vec2(6., 0.));
     if response.hovered() {
         ui.painter().rect_filled(background, 6, p.hover);
@@ -1607,7 +1605,7 @@ fn reveal_button(ui: &mut Ui, name: &str) -> Response {
     let p = palette(ui);
     let label = format!("{} {name}", tx(ui, REVEAL));
     let response = ui.add_sized([28., 28.], Button::new("").frame_when_inactive(false));
-    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, ui.is_enabled(), &label));
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, ui.is_enabled(), &label));
     let color = if response.hovered() { p.text } else { p.faint };
     let r = Rect::from_center_size(response.rect.center(), vec2(16., 16.));
     let scale = r.width() / 24.;
@@ -1642,7 +1640,7 @@ fn folder_toggle(ui: &mut Ui, name: &str, expanded: bool) -> Response {
         tx(ui, if expanded { "Collapse" } else { "Expand" })
     );
     let response = ui.add_sized([28., 28.], Button::new("").frame_when_inactive(false));
-    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, ui.is_enabled(), &label));
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, ui.is_enabled(), &label));
     let color = if response.hovered() { p.text } else { p.muted };
     let angle = if expanded {
         std::f32::consts::FRAC_PI_2

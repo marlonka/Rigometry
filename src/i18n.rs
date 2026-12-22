@@ -326,14 +326,14 @@ fn capture(pattern: &str, source: &str) -> Option<Vec<String>> {
 pub fn set_context(ctx: &eframe::egui::Context, language: Language) {
     ctx.data_mut(|data| {
         data.insert_temp(
-            eframe::egui::Id::new("interface-language"),
+            eframe::egui::Id::unique("interface-language"),
             language.resolve(),
         )
     });
 }
 pub fn language(ui: &eframe::egui::Ui) -> Language {
     ui.ctx()
-        .data(|data| data.get_temp(eframe::egui::Id::new("interface-language")))
+        .data(|data| data.get_temp(eframe::egui::Id::unique("interface-language")))
         .unwrap_or(Language::English)
 }
 pub fn text(ui: &eframe::egui::Ui, source: impl AsRef<str>) -> String {

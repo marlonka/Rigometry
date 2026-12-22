@@ -85,8 +85,8 @@ codesign --verify --strict --verbose=1 "$app"
 
 for relative in README.md LICENSE SECURITY.md CHANGELOG.md docs/usage.md \
   docs/dependency-notices.md docs/third-party-licenses.txt \
-  docs/toolchain-notices/rust-1.99.0/README.md \
-  docs/toolchain-notices/rust-1.99.0/COPYRIGHT-library.html; do
+  docs/toolchain-notices/rust-1.100.1/README.md \
+  docs/toolchain-notices/rust-1.100.1/COPYRIGHT-library.html; do
   mkdir -p "$package/$(dirname "$relative")"
   cp "$relative" "$package/$relative"
 done

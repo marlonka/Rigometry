@@ -76,8 +76,7 @@ fn app_harness() -> Harness<'static, App> {
 }
 
 fn set_window_pixels(harness: &mut Harness<'_, App>, pixels: Vec2) {
-    // Harness::set_size consumes egui points; native window dimensions and
-    // AccessKit bounds use physical pixels, including the app's zoom factor.
+    // Translate native window dimensions to the logical points used by the harness.
     harness.set_size(pixels / harness.ctx.pixels_per_point());
     harness.run_steps(3);
 }
@@ -90,19 +89,7 @@ fn fonts_installed(ui: &Ui) -> bool {
 }
 
 fn click(harness: &Harness<'_, App>, role: Role, label: &str) {
-    // egui_kittest 0.34.3 Node::click does not undo AccessKit's root pixel
-    // transform. Convert its bounds back to points for real pointer hit tests.
-    let pos =
-        harness.get_by_role_and_label(role, label).rect().center() / harness.ctx.pixels_per_point();
-    harness.event(egui::Event::PointerMoved(pos));
-    for pressed in [true, false] {
-        harness.event(egui::Event::PointerButton {
-            pos,
-            button: egui::PointerButton::Primary,
-            pressed,
-            modifiers: Modifiers::default(),
-        });
-    }
+    harness.get_by_role_and_label(role, label).click();
 }
 
 fn navigate(harness: &mut Harness<'_, App>, label: &str) {
@@ -199,7 +186,7 @@ fn primary_views_support_accessible_navigation_keyboard_and_minimum_size() {
     assert!(harness.query_by_label("No scan results").is_some());
 
     set_window_pixels(&mut harness, vec2(1080.0, 720.0));
-    let viewport = Rect::from_min_size(Pos2::ZERO, vec2(1080.0, 720.0));
+    let viewport = harness.ctx.content_rect();
     let mut previous = None;
     for label in ["Overview", "CPU & Memory", "GPU", "Storage"] {
         let rect = harness.get_by_role_and_label(Role::Button, label).rect();
@@ -218,6 +205,7 @@ fn primary_views_support_accessible_navigation_keyboard_and_minimum_size() {
     theme::apply(&harness.ctx, &harness.state().state.settings);
     harness.run_steps(3);
     set_window_pixels(&mut harness, vec2(1080.0, 720.0));
+    let viewport = harness.ctx.content_rect();
     let mut previous_bottom = None;
     for label in [
         "Overview",
@@ -336,8 +324,7 @@ fn storage_scan_drill_down_largest_files_and_filter_use_real_results() {
         theme::apply(&harness.ctx, &harness.state().state.settings);
         harness.run_steps(2);
         set_window_pixels(&mut harness, pixels);
-        let ppp = harness.ctx.pixels_per_point();
-        let page_right = pixels.x - PAGE_RIGHT_CLEARANCE * ppp;
+        let page_right = harness.ctx.content_rect().right() - PAGE_RIGHT_CLEARANCE;
         assert_eq!(
             harness.query_all(By::new().role(Role::ScrollBar)).count(),
             1,
@@ -347,7 +334,7 @@ fn storage_scan_drill_down_largest_files_and_filter_use_real_results() {
             let rect = harness.get_by_role_and_label(Role::Button, label).rect();
             let csv = harness.get_by_role_and_label(Role::Button, "CSV").rect();
             assert!(
-                (rect.center().y - csv.center().y).abs() < 2. && rect.height() <= 34. * ppp,
+                (rect.center().y - csv.center().y).abs() < 2. && rect.height() <= 34.,
                 "The export buttons must stay together without wrapping at {pixels:?}: {rect:?}"
             );
             assert!(
@@ -393,7 +380,7 @@ fn storage_scan_drill_down_largest_files_and_filter_use_real_results() {
                 .get_by_role_and_label(Role::Button, "Copy path")
                 .rect();
             assert!(
-                actions.top() - last_row < 80. * ppp,
+                actions.top() - last_row < 80.,
                 "short result lists must not stretch into empty space"
             );
         }
@@ -429,6 +416,7 @@ fn storage_scan_drill_down_largest_files_and_filter_use_real_results() {
     // The narrow map view can leave the outer page scrolled after resizing.
     harness.event(Event::PointerMoved(pos2(400., 35.)));
     harness.event(Event::MouseWheel {
+        source: egui::MouseWheelSource::Unknown,
         unit: MouseWheelUnit::Point,
         delta: vec2(0., 10_000.),
         phase: TouchPhase::Move,
@@ -443,8 +431,8 @@ fn storage_scan_drill_down_largest_files_and_filter_use_real_results() {
     let toggle = harness
         .get_by_role_and_label(Role::Button, "Expand Projects_日本語")
         .rect();
-    assert!(toggle.width() >= 28. * harness.ctx.pixels_per_point());
-    assert!(toggle.height() >= 28. * harness.ctx.pixels_per_point());
+    assert!(toggle.width() >= 28.);
+    assert!(toggle.height() >= 28.);
     click(&harness, Role::Button, "Expand Projects_日本語");
     harness.run_steps(2);
     assert!(
@@ -720,7 +708,7 @@ fn keyboard_search_replaces_the_query_filters_the_map_and_clears_in_place() {
             input.right() <= clear.left() && (input.center().y - clear.center().y).abs() < 2.,
             "Search and Clear must stay side by side at {pixels:?}: {input:?} {clear:?}"
         );
-        assert!(Rect::from_min_size(Pos2::ZERO, pixels).contains_rect(clear));
+        assert!(harness.ctx.content_rect().contains_rect(clear));
     }
     click(&harness, Role::Button, "Clear search");
     harness.run_steps(3);
@@ -763,6 +751,7 @@ fn cancelling_and_restarting_keeps_queued_old_results_out_of_new_scan() {
     );
     harness.event(Event::PointerMoved(pos2(400., 200.)));
     harness.event(Event::MouseWheel {
+        source: egui::MouseWheelSource::Unknown,
         unit: MouseWheelUnit::Point,
         delta: vec2(0., -1_000_000.),
         modifiers: Modifiers::default(),
@@ -776,6 +765,7 @@ fn cancelling_and_restarting_keeps_queued_old_results_out_of_new_scan() {
         "the last sorted row must be reachable through the page scrollbar"
     );
     harness.event(Event::MouseWheel {
+        source: egui::MouseWheelSource::Unknown,
         unit: MouseWheelUnit::Point,
         delta: vec2(0., 1_000_000.),
         modifiers: Modifiers::default(),
@@ -804,13 +794,13 @@ fn cancelling_and_restarting_keeps_queued_old_results_out_of_new_scan() {
         (rescan_bounds.center().y - cancel_bounds.center().y).abs() < 2.,
         "Cancel must share the scan-action row"
     );
-    assert!(cancel_bounds.right() <= 1280. - PAGE_RIGHT_CLEARANCE * harness.ctx.pixels_per_point());
+    assert!(cancel_bounds.right() <= harness.ctx.content_rect().right() - PAGE_RIGHT_CLEARANCE);
     assert!(
         harness
             .get_by_role_and_label(Role::TextInput, "Path")
             .rect()
             .width()
-            <= 380. * harness.ctx.pixels_per_point()
+            <= 380.
     );
     let deadline = Instant::now() + Duration::from_secs(15);
     loop {
@@ -901,10 +891,9 @@ fn diagnostic_values_stay_clear_of_the_scrollbar_while_scrolling() {
         for scrolling in [false, true] {
             let bar = harness.get_by_role(Role::ScrollBar).rect();
             if scrolling {
-                harness.event(Event::PointerMoved(
-                    (bar.center() - vec2(40., 0.)) / pixels_per_point,
-                ));
+                harness.event(Event::PointerMoved(bar.center() - vec2(40., 0.)));
                 harness.event(Event::MouseWheel {
+                    source: egui::MouseWheelSource::Unknown,
                     unit: MouseWheelUnit::Point,
                     delta: vec2(0., -200.),
                     phase: TouchPhase::Move,
@@ -914,7 +903,7 @@ fn diagnostic_values_stay_clear_of_the_scrollbar_while_scrolling() {
                 assert!(harness.get_by_label("Sensor 0").rect().top() < first_top);
             }
             // Hover expands an overlay scrollbar to its full hit-test width.
-            harness.event(Event::PointerMoved(bar.center() / pixels_per_point));
+            harness.event(Event::PointerMoved(bar.center()));
             harness.run_steps(10);
             let mut visible = 0;
             for value in harness.query_all_by_label("Provider failed") {
@@ -922,7 +911,7 @@ fn diagnostic_values_stay_clear_of_the_scrollbar_while_scrolling() {
                 if rect.center().y >= bar.top() && rect.center().y <= bar.bottom() {
                     visible += 1;
                     assert!(
-                        rect.right() + 4. * pixels_per_point <= bar.left(),
+                        rect.right() + 4. <= bar.left(),
                         "{window_width}px at {scale} ({theme}): value {rect:?} overlaps scrollbar {bar:?}"
                     );
                     if let Some(right) = value_right {
@@ -1021,7 +1010,8 @@ fn populated_hardware_pages_fit_the_minimum_window_at_maximum_scale() {
         assert_eq!(bars.len(), 1, "{page:?} must use only the page scrollbar");
         for bar in bars {
             assert!(
-                bar.rect().right() <= 1080. - PAGE_RIGHT_CLEARANCE * ppp + 1.,
+                bar.rect().right()
+                    <= harness.ctx.content_rect().right() - PAGE_RIGHT_CLEARANCE + 1.,
                 "{page:?} content pushes its scrollbar out of the page: {:?}",
                 bar.rect()
             );
@@ -1059,7 +1049,7 @@ fn populated_hardware_pages_fit_the_minimum_window_at_maximum_scale() {
         harness.run_steps(3);
         let bar = harness.get_by_role(Role::ScrollBar).rect();
         assert!(
-            bar.right() <= 1440. - PAGE_RIGHT_CLEARANCE * harness.ctx.pixels_per_point() + 1.,
+            bar.right() <= harness.ctx.content_rect().right() - PAGE_RIGHT_CLEARANCE + 1.,
             "{page:?} content pushes the page wider than the window: {bar:?}"
         );
     }
@@ -1098,7 +1088,7 @@ fn populated_hardware_pages_fit_the_minimum_window_at_maximum_scale() {
     harness.state_mut().0.state.settings.page = Page::Gpu;
     harness.run_steps(3);
     harness
-        .get_by_role_and_label(Role::Button, "Driver counters & process memory")
+        .get_by_role_and_label(Role::DisclosureTriangle, "Driver counters & process memory")
         .click_accesskit();
     harness.run_steps(12);
     assert_eq!(
@@ -1108,6 +1098,7 @@ fn populated_hardware_pages_fit_the_minimum_window_at_maximum_scale() {
     );
     harness.event(Event::PointerMoved(pos2(450., 200.)));
     harness.event(Event::MouseWheel {
+        source: egui::MouseWheelSource::Unknown,
         unit: MouseWheelUnit::Point,
         delta: vec2(0., -1_000_000.),
         phase: TouchPhase::Move,
@@ -1118,7 +1109,7 @@ fn populated_hardware_pages_fit_the_minimum_window_at_maximum_scale() {
         .get_by_role_and_label(Role::Label, "Engine 15 clock")
         .rect();
     assert!(
-        last_sensor.top() >= 0. && last_sensor.bottom() <= 940.,
+        last_sensor.top() >= 0. && last_sensor.bottom() <= harness.ctx.content_rect().bottom(),
         "last sensor must be visible after scrolling the page"
     );
     for language in [Language::German, Language::French, Language::Spanish] {
@@ -1145,14 +1136,14 @@ fn populated_hardware_pages_fit_the_minimum_window_at_maximum_scale() {
             );
             assert!(
                 bars[0].rect().right()
-                    <= 1080. - PAGE_RIGHT_CLEARANCE * harness.ctx.pixels_per_point() + 1.,
+                    <= harness.ctx.content_rect().right() - PAGE_RIGHT_CLEARANCE + 1.,
                 "{language:?} {page:?} overflows the window: {:?}",
                 bars[0].rect()
             );
             let nav = harness
                 .get_by_role_and_label(Role::Button, &language.text("CPU & Memory"))
                 .rect();
-            assert!(nav.left() >= 0. && nav.right() < 1080.);
+            assert!(nav.left() >= 0. && nav.right() < harness.ctx.content_rect().right());
         }
     }
 }
@@ -1347,17 +1338,23 @@ fn capture_succeeds_only_after_five_pngs_are_written() {
         let path = harness
             .state()
             .capture_pending
-            .clone()
-            .expect("capture requested screenshot pixels");
+            .as_ref()
+            .expect("capture requested screenshot pixels")
+            .path
+            .clone();
         assert!(
             failed.load(Ordering::Relaxed),
             "an incomplete capture must remain unsuccessful"
         );
-        harness.event(Event::Screenshot {
-            viewport_id: ViewportId::ROOT,
-            user_data: Default::default(),
-            image: Arc::new(ColorImage::filled([2, 2], Color32::WHITE)),
-        });
+        let callback = harness.output().viewport_output[&ViewportId::ROOT]
+            .commands
+            .iter()
+            .find_map(|command| match command {
+                ViewportCommand::Screenshot(callback) => Some(callback.clone()),
+                _ => None,
+            })
+            .expect("capture sent a screenshot command");
+        callback.complete(Arc::new(ColorImage::filled([2, 2], Color32::WHITE)));
         harness.step();
         let deadline = Instant::now() + Duration::from_secs(10);
         while harness.state().capture_worker.is_some() && Instant::now() < deadline {
@@ -1385,7 +1382,7 @@ fn capture_succeeds_only_after_five_pngs_are_written() {
 }
 
 #[test]
-fn capture_reports_missing_hardware_and_missing_screenshot_events() {
+fn capture_reports_missing_hardware_and_missing_screenshot_pixels() {
     let directory = tempfile::tempdir().unwrap();
     let failed = Arc::new(AtomicBool::new(false));
     let mut harness = capture_harness(directory.path(), failed.clone());
@@ -1401,7 +1398,11 @@ fn capture_reports_missing_hardware_and_missing_screenshot_events() {
     );
     assert!(failed.load(Ordering::Relaxed));
 
-    harness.state_mut().capture_pending = Some(directory.path().join("never-returned.png"));
+    let (_sender, pixels) = mpsc::channel();
+    harness.state_mut().capture_pending = Some(PendingCapture {
+        path: directory.path().join("never-returned.png"),
+        pixels,
+    });
     harness.state_mut().capture_at = Instant::now() - CAPTURE_TIMEOUT - Duration::from_secs(1);
     harness.step();
     assert!(

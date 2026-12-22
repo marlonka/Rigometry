@@ -291,7 +291,6 @@ pub fn apply(ctx: &Context, settings: &Settings) {
                 p.canvas
             };
             v.text_edit_bg_color = Some(p.control);
-            v.code_bg_color = p.control;
             v.warn_fg_color = p.warn;
             v.error_fg_color = p.error;
             v.window_fill = v.extreme_bg_color;
@@ -313,7 +312,8 @@ pub fn apply(ctx: &Context, settings: &Settings) {
             v.handle_shape = HandleShape::Circle;
             v.indent_has_left_vline = false;
             v.collapsing_header_frame = false;
-            v.striped = false;
+            v.grid.striped = false;
+            v.table.striped = false;
             // `bg_fill` paints scroll handles and checkbox boxes,
             // `weak_bg_fill` buttons and combo boxes.
             let w = &mut v.widgets;
@@ -351,7 +351,7 @@ pub fn apply(ctx: &Context, settings: &Settings) {
 /// Registers the bundled fonts once per context. They take effect at the
 /// start of the next frame.
 pub fn install_fonts(ctx: &Context) {
-    let installed = Id::new("rigometry-fonts");
+    let installed = Id::unique("rigometry-fonts");
     if !ctx.data(|d| d.get_temp::<bool>(installed).unwrap_or(false)) {
         ctx.set_fonts(fonts());
         ctx.data_mut(|d| d.insert_temp(installed, true));

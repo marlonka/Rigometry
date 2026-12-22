@@ -1,8 +1,8 @@
 [package]
 name = "rigometry"
-version = "0.6.1"
+version = "0.6.2"
 edition = "2024"
-rust-version = "1.99"
+rust-version = "1.100.1"
 description = "Local hardware monitoring and storage inspection for Windows and macOS"
 license = "MIT"
 readme = "README.md"
@@ -12,32 +12,34 @@ categories = ["gui", "hardware-support", "filesystem"]
 publish = false
 
 [dependencies]
-eframe = { version = "=0.34.3", default-features = false, features = ["glow", "default_fonts", "accesskit", "persistence"] }
-egui_extras = "=0.34.3"
-serde = { version = "=1.0.228", features = ["derive"] }
+eframe = { version = "=0.38.1", default-features = false, features = ["glow", "default_fonts", "accesskit", "persistence", "clipboard", "links"] }
+egui_extras = "=0.38.1"
+serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = "=1.0.157"
-crossbeam-channel = "=0.5.15"
-sysinfo = "=0.37.2"
-raw-cpuid = "=11.6.0"
-libloading = "=0.8.9"
+crossbeam-channel = "=0.5.17"
+sysinfo = "=0.40.5"
 csv = "=1.4.0"
-rfd = "=0.15.4"
+rfd = "=0.18.0"
 image = { version = "=0.25.10", default-features = false, features = ["png"] }
-tempfile = "=3.23.0"
+tempfile = "=3.27.0"
 # Rust-only BLAKE3: the same code on every build machine, no C or assembler
 # toolchain; SSE2/SSE4.1/AVX2 are still chosen at run time on x86-64.
-blake3 = { version = "=1.8.7", features = ["pure"] }
+blake3 = { version = "=1.8.9", features = ["pure"] }
 # Release downloads are checked against the SHA-256 digests GitHub publishes.
-sha2 = "=0.11.1"
+sha2 = "=0.11.3"
 
 [target.'cfg(windows)'.dependencies]
-windows = { version = "=0.61.3", features = ["Wdk_Graphics_Direct3D", "Wdk_System_SystemInformation", "Win32_System_WindowsProgramming", "Win32_Foundation", "Win32_Globalization", "Win32_Graphics_Dxgi", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_Ioctl", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_System_Registry", "Win32_System_Performance", "Win32_System_Power", "Win32_System_Console", "Win32_Security", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+libloading = "=0.9.1"
+windows = { version = "=0.101.0", features = ["Wdk_Graphics_Direct3D", "Wdk_System_SystemInformation", "Win32_System_WindowsProgramming", "Win32_Foundation", "Win32_Globalization", "Win32_Graphics_Dxgi", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_Ioctl", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_System_Registry", "Win32_System_Performance", "Win32_System_Power", "Win32_System_Console", "Win32_Security", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+
+[target.'cfg(target_arch = "x86_64")'.dependencies]
+raw-cpuid = "=11.6.0"
 
 [target.'cfg(unix)'.dependencies]
-libc = "=0.2.190"
+libc = "=0.2.192"
 
 [dev-dependencies]
-egui_kittest = { version = "=0.34.3", default-features = false, features = ["eframe"] }
+egui_kittest = { version = "=0.38.1", default-features = false, features = ["eframe"] }
 
 [profile.release]
 lto = "thin"

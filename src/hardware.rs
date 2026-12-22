@@ -15,17 +15,21 @@ use sysinfo::{Disks, System};
 
 pub fn discover() -> Inventory {
     let mut result = Inventory::default();
-    let mut system = System::new();
-    system.refresh_cpu_all();
-    system.refresh_memory();
-    cpu_identity(&mut result.cpu, &system);
+    let system = match refreshed_system() {
+        Ok(system) => Some(system),
+        Err(error) => {
+            result.diagnostics.push(format!("sysinfo: {error}"));
+            None
+        }
+    };
+    cpu_identity(&mut result.cpu, system.as_ref());
     result.cpu.push(Field::valid(
         "Architecture",
         std::env::consts::ARCH,
         "",
         "Executable target",
     ));
-    if let Some(cores) = System::physical_core_count() {
+    if let Ok(cores) = System::physical_core_count() {
         result.cpu.push(Field::valid(
             "Physical cores",
             cores.to_string(),
@@ -37,12 +41,14 @@ pub fn discover() -> Inventory {
             },
         ));
     }
-    result.cpu.push(Field::valid(
-        "Logical processors",
-        system.cpus().len().to_string(),
-        "",
-        SYSINFO_SOURCE,
-    ));
+    if let Some(system) = &system {
+        result.cpu.push(Field::valid(
+            "Logical processors",
+            system.cpus().len().to_string(),
+            "",
+            SYSINFO_SOURCE,
+        ));
+    }
     cpu_details(&mut result.cpu);
     #[cfg(windows)]
     {
@@ -58,18 +64,20 @@ pub fn discover() -> Inventory {
         });
     }
     #[cfg(not(windows))]
-    result.memory.push(Field::valid(
-        "Usable memory",
-        bytes(system.total_memory()),
-        "",
-        "sysinfo",
-    ));
+    if let Some(system) = &system {
+        result.memory.push(Field::valid(
+            "Usable memory",
+            bytes(system.total_memory()),
+            "",
+            "sysinfo",
+        ));
+    }
     for (label, value) in [
         (crate::model::OS_NAME, System::long_os_version()),
         ("Build", System::os_version()),
         ("Host", System::host_name()),
     ] {
-        if let Some(value) = value {
+        if let Ok(value) = value {
             result
                 .os
                 .push(Field::valid(label, value, "", SYSINFO_SOURCE));
@@ -81,31 +89,12 @@ pub fn discover() -> Inventory {
         "",
         SYSINFO_SOURCE,
     ));
-    for disk in Disks::new_with_refreshed_list().list() {
-        #[cfg(windows)]
-        let (total_bytes, free_bytes) = match windows::drive_capacity(disk.mount_point()) {
-            Ok(capacity) => capacity,
-            Err(error) => {
-                result.diagnostics.push(format!(
-                    "Drive {} ({}) omitted: capacity is unavailable, not zero. {error}",
-                    disk.mount_point().display(),
-                    disk.name().to_string_lossy(),
-                ));
-                continue;
-            }
-        };
-        #[cfg(not(windows))]
-        let (total_bytes, free_bytes) = (disk.total_space(), disk.available_space());
-        result.drives.push(Drive {
-            mount: disk.mount_point().display().to_string(),
-            name: disk.name().to_string_lossy().into_owned(),
-            file_system: disk.file_system().to_string_lossy().into_owned(),
-            total_bytes,
-            free_bytes,
-        });
+    match Disks::new_with_refreshed_list() {
+        Ok(disks) => collect_drives(&mut result, &disks),
+        Err(error) => result
+            .diagnostics
+            .push(format!("Drive enumeration failed: {error}")),
     }
-    #[cfg(windows)]
-    result.diagnostics.push("Drive capacity/free space: GetDiskFreeSpaceEx values available to this user; per-user quotas can reduce these values. A failed query omits the drive and records its mount above instead of fabricating zero capacity.".into());
     #[cfg(windows)]
     windows::discover(&mut result);
     #[cfg(target_os = "macos")]
@@ -146,6 +135,41 @@ pub fn discover() -> Inventory {
     result
 }
 
+fn refreshed_system() -> Result<System, sysinfo::Error> {
+    let mut system = System::new()?;
+    system.refresh_cpu_all();
+    system.refresh_memory();
+    Ok(system)
+}
+
+fn collect_drives(result: &mut Inventory, disks: &Disks) {
+    for disk in disks.iter() {
+        #[cfg(windows)]
+        let (total_bytes, free_bytes) = match windows::drive_capacity(disk.mount_point()) {
+            Ok(capacity) => capacity,
+            Err(error) => {
+                result.diagnostics.push(format!(
+                    "Drive {} ({}) omitted: capacity is unavailable, not zero. {error}",
+                    disk.mount_point().display(),
+                    disk.name().to_string_lossy(),
+                ));
+                continue;
+            }
+        };
+        #[cfg(not(windows))]
+        let (total_bytes, free_bytes) = (disk.total_space(), disk.available_space());
+        result.drives.push(Drive {
+            mount: disk.mount_point().display().to_string(),
+            name: disk.name().to_string_lossy().into_owned(),
+            file_system: disk.file_system().to_string_lossy().into_owned(),
+            total_bytes,
+            free_bytes,
+        });
+    }
+    #[cfg(windows)]
+    result.diagnostics.push("Drive capacity/free space: GetDiskFreeSpaceEx values available to this user; per-user quotas can reduce these values. A failed query omits the drive and records its mount above instead of fabricating zero capacity.".into());
+}
+
 const SYSINFO_SOURCE: &str = if cfg!(windows) {
     "Windows / sysinfo"
 } else {
@@ -153,7 +177,7 @@ const SYSINFO_SOURCE: &str = if cfg!(windows) {
 };
 
 #[cfg(target_arch = "x86_64")]
-fn cpu_identity(fields: &mut Vec<Field>, _: &System) {
+fn cpu_identity(fields: &mut Vec<Field>, _: Option<&System>) {
     let cpuid = raw_cpuid::CpuId::new();
     // Some hypervisors report an empty brand string: no model, not a blank one.
     if let Some(brand) = cpuid
@@ -174,8 +198,8 @@ fn cpu_identity(fields: &mut Vec<Field>, _: &System) {
 
 /// Without CPUID, such as on Apple silicon, the OS reports the processor name.
 #[cfg(not(target_arch = "x86_64"))]
-fn cpu_identity(fields: &mut Vec<Field>, system: &System) {
-    let cpu = system.cpus().first();
+fn cpu_identity(fields: &mut Vec<Field>, system: Option<&System>) {
+    let cpu = system.and_then(|system| system.cpus().first());
     #[cfg(target_os = "macos")]
     let brand = macos::brand().map(|brand| (brand, "sysctl machdep.cpu.brand_string"));
     #[cfg(not(target_os = "macos"))]
@@ -371,7 +395,8 @@ fn cache_size(ebx: u32, ecx: u32) -> Option<u64> {
 }
 
 pub struct Monitor {
-    system: System,
+    #[cfg(not(windows))]
+    system: Result<System, sysinfo::Error>,
     #[cfg(not(windows))]
     first: bool,
     #[cfg(windows)]
@@ -386,9 +411,15 @@ impl Monitor {
         #[cfg_attr(not(any(windows, target_os = "macos")), allow(unused_variables))]
         inventory: &Inventory,
     ) -> Self {
-        let mut system = System::new();
-        system.refresh_cpu_all();
-        system.refresh_memory();
+        #[cfg(not(windows))]
+        let system = refreshed_system();
+        #[cfg(windows)]
+        let cpu_count = System::new()
+            .map(|mut system| {
+                system.refresh_cpu_all();
+                system.cpus().len()
+            })
+            .unwrap_or_else(|_| windows::logical_processor_count());
         #[cfg(windows)]
         let gpu = windows::GpuMonitor::new(&inventory.adapters);
         #[cfg(target_os = "macos")]
@@ -397,7 +428,8 @@ impl Monitor {
             // The processor-time baseline comes last, after the slow GPU
             // setup, so the first interval is not just that setup.
             #[cfg(windows)]
-            cpu: windows::CpuMonitor::new(system.cpus().len()),
+            cpu: windows::CpuMonitor::new(cpu_count),
+            #[cfg(not(windows))]
             system,
             #[cfg(not(windows))]
             first: true,
@@ -407,9 +439,10 @@ impl Monitor {
     }
     pub fn sample(&mut self) -> Telemetry {
         #[cfg(not(windows))]
-        self.system.refresh_cpu_all();
-        #[cfg(not(windows))]
-        self.system.refresh_memory();
+        if let Ok(system) = &mut self.system {
+            system.refresh_cpu_all();
+            system.refresh_memory();
+        }
         #[cfg(not(windows))]
         let usage = |value: f32, first: bool| {
             if first {
@@ -423,18 +456,23 @@ impl Monitor {
             }
         };
         #[cfg(not(windows))]
-        let cpu_usage = usage(self.system.global_cpu_usage(), self.first);
+        let cpu_usage = match &self.system {
+            Ok(system) => usage(system.global_cpu_usage(), self.first),
+            Err(error) => Reading::missing("%", "OS CPU times / sysinfo", &error.to_string()),
+        };
         #[cfg(not(windows))]
-        let per_core_usage = self
-            .system
-            .cpus()
-            .iter()
-            .map(|cpu| usage(cpu.cpu_usage(), self.first))
-            .collect();
+        let per_core_usage = match &self.system {
+            Ok(system) => system
+                .cpus()
+                .iter()
+                .map(|cpu| usage(cpu.usage(), self.first))
+                .collect(),
+            Err(_) => Vec::new(),
+        };
         #[cfg(windows)]
         let (cpu_usage, per_core_usage) = self.cpu.sample();
         #[cfg(windows)]
-        let cpu_frequency = windows::cpu_frequency(self.system.cpus().len());
+        let cpu_frequency = self.cpu.frequency();
         #[cfg(not(windows))]
         let cpu_frequency = Reading::missing(
             "MHz",
@@ -442,26 +480,19 @@ impl Monitor {
             "Current processor frequency is not read on this operating system",
         );
         #[cfg(not(windows))]
-        let total = self.system.total_memory();
-        #[cfg(not(windows))]
-        let memory_total = if total == 0 {
-            Reading::missing(
-                "bytes",
-                "sysinfo",
-                "The operating system did not report usable memory",
-            )
-        } else {
-            Reading::valid(total as f64, "bytes", "sysinfo")
-        };
-        #[cfg(not(windows))]
-        let memory_used = if total == 0 {
-            Reading::missing(
-                "bytes",
-                "sysinfo",
-                "The operating system did not report usable memory",
-            )
-        } else {
-            Reading::valid(self.system.used_memory() as f64, "bytes", "sysinfo")
+        let (memory_used, memory_total) = match &self.system {
+            Ok(system) if system.total_memory() != 0 => (
+                Reading::valid(system.used_memory() as f64, "bytes", "sysinfo"),
+                Reading::valid(system.total_memory() as f64, "bytes", "sysinfo"),
+            ),
+            system => {
+                let detail = match system {
+                    Ok(_) => "The operating system did not report usable memory".into(),
+                    Err(error) => error.to_string(),
+                };
+                let missing = Reading::missing("bytes", "sysinfo", &detail);
+                (missing.clone(), missing)
+            }
         };
         #[cfg(windows)]
         let (memory_used, memory_total) = windows::memory();
