@@ -142,8 +142,8 @@ jobs:
             signature: 6 / 151 /
             require: AVX2
             forbid: AVX-512F
-          - chip: arl # Arrow Lake: Core Ultra 200
-            signature: 6 / 197 /
+          - chip: arl # Arrow Lake Refresh: Core Ultra 7 270K Plus in SDE 10.17
+            signature: 6 / 198 /
             require: AVX2
             forbid: AVX-512F
           - chip: spr # Sapphire Rapids: Xeon with AVX-512
